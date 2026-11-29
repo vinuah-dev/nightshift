@@ -86,9 +86,11 @@ def main(argv=None):
     p.add_argument("scenarios", nargs="*")
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--llm", choices=["env", "scripted"], default="env")
+    p.add_argument("--set", choices=["main", "heldout", "all"], default="main",
+                   help="which scenarios when none are named")
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows console can't print arrows
-    ids = args.scenarios or scenarios.all_ids()
+    ids = args.scenarios or scenarios.all_ids(args.set)
     RESULTS.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
     csv_path = RESULTS / f"results-{stamp}.csv"

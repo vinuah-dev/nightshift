@@ -1,0 +1,7 @@
+scenario,title,difficulty,trial,status,detected_s,culprit_correct,repro_green_on_good,repro_red_on_old,repro_green_on_fix,same_error_as_prod,scope_ok,out_of_scope_files,fix_attempts,regressions_caught,mttr_s,model,model_calls,prompt_tokens,completion_tokens,run_dir
+H01,New analytics code requires a header old clients never send,easy,1,resolved,13.3,True,True,True,True,KeyError,True,,1,0,110.8,gemini:gemini-flash-lite-latest,10,45522,465,runs\20261129-055907-H01
+H02,Synchronous call to a slow BIN service inside checkout starves the DB pool,medium,1,resolved,13.1,True,True,True,True,,True,,1,0,116.1,gemini:gemini-flash-lite-latest,10,43796,508,runs\20261129-060142-H02
+H03,Config change shrinks the DB pool to 1 connection,medium,1,resolved,19.9,True,True,True,True,,True,,1,0,127.2,gemini:gemini-flash-lite-latest,13,52148,509,runs\20261129-060422-H03
+H04,Column rename migration with only half the queries updated,hard,1,resolved,12.7,True,True,True,True,OperationalError,True,,1,0,263.6,gemini:gemini-flash-lite-latest,35,566286,3248,runs\20261129-060719-H04
+H05,New import of a package that isn't installed: crash loop on deploy,easy,1,resolved,19.8,True,True,True,True,,True,,1,0,114.2,gemini:gemini-flash-lite-latest,10,43659,346,runs\20261129-061226-H05
+H06,Order-history join on the wrong column scans every order item,hard,1,resolved,12.9,True,True,True,True,,True,,1,0,225.2,gemini:gemini-flash-lite-latest,21,226363,1289,runs\20261129-061511-H06

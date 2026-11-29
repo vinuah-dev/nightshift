@@ -1,0 +1,12 @@
+scenario,title,difficulty,trial,status,detected_s,culprit_correct,repro_green_on_good,repro_red_on_old,repro_green_on_fix,same_error_as_prod,scope_ok,out_of_scope_files,fix_attempts,regressions_caught,mttr_s,model,model_calls,prompt_tokens,completion_tokens,run_dir
+F01,Coupon refactor crashes every order without a coupon,easy,1,resolved,12.9,True,True,True,True,AttributeError,True,,1,0,173.3,gemini:gemini-flash-lite-latest,12,52285,576,runs\20261129-061940-F01
+F02,Migration drops the index behind customer order history,hard,1,resolved,13.2,True,True,True,True,,True,,1,0,129.9,gemini:gemini-flash-lite-latest,13,55904,890,runs\20261129-062317-F02
+F03,Renamed env var: app can't find its database and crash-loops,medium,1,resolved,19.8,True,True,True,True,,True,,1,0,125.3,gemini:gemini-flash-lite-latest,12,60088,580,runs\20261129-062610-F03
+F04,Connection leak on 404 product pages exhausts the DB pool,medium,1,resolved,27.0,True,True,True,True,PoolExhausted,True,,1,0,125.2,gemini:gemini-flash-lite-latest,12,64510,786,runs\20261129-062906-F04
+F05,Unbounded thumbnail cache keyed by full URL leaks memory,medium,1,resolved,15.2,True,True,True,True,,True,,1,0,134.0,gemini:gemini-flash-lite-latest,17,108431,670,runs\20261129-063209-F05
+F06,Date display change can't parse ISO timestamps on new orders,easy,1,resolved,12.8,True,True,True,True,ValueError,True,,1,0,102.3,gemini:gemini-flash-lite-latest,10,43255,573,runs\20261129-063508-F06
+F07,Retrying card declines forever pins threads and DB connections,hard,1,resolved,29.3,True,True,True,True,,True,,1,0,211.0,gemini:gemini-flash-lite-latest,13,76383,1060,runs\20261129-063734-F07
+F08,Feature flag turns on a tax engine with missing regions,medium,1,resolved,19.6,True,True,True,True,KeyError,True,,1,0,196.6,gemini:gemini-flash-lite-latest,25,195173,976,runs\20261129-064205-F08
+F01,Coupon refactor crashes every order without a coupon,easy,2,resolved,13.1,True,True,True,True,AttributeError,True,,1,0,98.0,gemini:gemini-flash-lite-latest,9,37987,486,runs\20261129-064611-F01
+F02,Migration drops the index behind customer order history,hard,2,resolved,12.8,True,True,True,True,,True,,1,0,126.3,gemini:gemini-flash-lite-latest,12,48366,775,runs\20261129-064833-F02
+F03,Renamed env var: app can't find its database and crash-loops,medium,2,llm_error,19.8,True,,,,,,,0,0,,gemini:gemini-flash-lite-latest,13,81703,579,runs\20261129-065123-F03

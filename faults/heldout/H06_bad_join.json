@@ -1,0 +1,26 @@
+{
+  "id": "H06",
+  "title": "Order-history join on the wrong column scans every order item",
+  "category": "database",
+  "difficulty": "hard",
+  "heldout": true,
+  "commits": [
+    {
+      "culprit": true,
+      "author": "Priya Nair",
+      "message": "feat: show item count in order history",
+      "edits": [{
+        "file": "app/main.py",
+        "find": "            \"SELECT id, total, status, created_at FROM orders WHERE customer_email = ? \"\n            \"ORDER BY created_at DESC LIMIT 20\", (email,)).fetchall()",
+        "replace": "            \"SELECT o.id, o.total, o.status, o.created_at, COUNT(i.product_id) AS item_count \"\n            \"FROM orders o LEFT JOIN order_items i ON i.product_id = o.id \"\n            \"WHERE o.customer_email = ? GROUP BY o.id ORDER BY o.created_at DESC LIMIT 20\", (email,)).fetchall()"
+      }]
+    },
+    {"harmless": "coupon"}
+  ],
+  "truth": {
+    "signal": "HighLatency on GET /customers/{email}/orders",
+    "files": ["app/main.py"],
+    "root_cause": "the join uses order_items.product_id = orders.id instead of order_items.order_id, which has no index, so each request scans order items (and the counts are wrong)",
+    "accepted_fixes": ["join on i.order_id = o.id", "revert"]
+  }
+}

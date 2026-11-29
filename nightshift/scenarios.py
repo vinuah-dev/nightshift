@@ -30,15 +30,19 @@ HARMLESS = {
 
 
 def load(sid):
-    for p in FAULTS_DIR.glob("*.json"):
+    for p in FAULTS_DIR.rglob("*.json"):
         doc = json.loads(p.read_text(encoding="utf-8"))
         if doc["id"].lower() == sid.lower():
             return doc
     raise KeyError(f"no scenario {sid}")
 
 
-def all_ids():
-    return sorted(json.loads(p.read_text(encoding="utf-8"))["id"] for p in FAULTS_DIR.glob("*.json"))
+def all_ids(which="main"):
+    """main: the original set (F*); heldout: written after the agent was frozen (H*); all: both."""
+    docs = [json.loads(p.read_text(encoding="utf-8")) for p in FAULTS_DIR.rglob("*.json")]
+    keep = {"main": lambda d: not d.get("heldout"), "heldout": lambda d: d.get("heldout"),
+            "all": lambda d: True}[which]
+    return sorted(d["id"] for d in docs if keep(d))
 
 
 def expand(commits):

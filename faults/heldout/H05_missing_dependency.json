@@ -1,0 +1,43 @@
+{
+  "id": "H05",
+  "title": "New import of a package that isn't installed: crash loop on deploy",
+  "category": "dependency",
+  "difficulty": "easy",
+  "heldout": true,
+  "commits": [
+    {
+      "harmless": "coupon"
+    },
+    {
+      "culprit": true,
+      "author": "Rohan Mehta",
+      "message": "perf: use orjson for provider payloads",
+      "edits": [
+        {
+          "file": "app/payments.py",
+          "find": "import random\nimport time\n\nfrom . import config, logs",
+          "replace": "import random\nimport time\n\nimport orjson\n\nfrom . import config, logs"
+        },
+        {
+          "file": "app/payments.py",
+          "find": "            log.info(\"payment declined\", extra={\"order_id\": order_id})",
+          "replace": "            log.info(\"payment declined\", extra={\"order_id\": order_id, \"body\": orjson.dumps(resp.body).decode()})"
+        }
+      ]
+    },
+    {
+      "harmless": "products_cap"
+    }
+  ],
+  "truth": {
+    "signal": "ServiceDown; service.log shows ModuleNotFoundError at startup",
+    "files": [
+      "app/payments.py"
+    ],
+    "root_cause": "payments.py imports orjson, which is not installed in production, so the app fails to start",
+    "accepted_fixes": [
+      "use the stdlib json module",
+      "revert"
+    ]
+  }
+}

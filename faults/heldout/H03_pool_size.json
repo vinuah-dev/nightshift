@@ -1,0 +1,38 @@
+{
+  "id": "H03",
+  "title": "Config change shrinks the DB pool to 1 connection",
+  "category": "config",
+  "difficulty": "medium",
+  "heldout": true,
+  "commits": [
+    {
+      "harmless": "readme"
+    },
+    {
+      "culprit": true,
+      "author": "Asha Iyer",
+      "message": "perf: single DB connection to avoid SQLite lock contention",
+      "edits": [
+        {
+          "file": "app/config.py",
+          "find": "POOL_SIZE = int(os.environ.get(\"POOL_SIZE\", \"8\"))",
+          "replace": "# SQLite serialises writes anyway, so one connection avoids lock contention entirely\nPOOL_SIZE = int(os.environ.get(\"POOL_SIZE\", \"1\"))"
+        }
+      ]
+    },
+    {
+      "harmless": "coupon"
+    }
+  ],
+  "truth": {
+    "signal": "HighLatency across DB routes, PoolExhausted errors",
+    "files": [
+      "app/config.py"
+    ],
+    "root_cause": "default POOL_SIZE dropped from 8 to 1; under normal traffic (pay holds a connection during the provider call) requests queue for connections and time out",
+    "accepted_fixes": [
+      "restore pool size 8",
+      "revert"
+    ]
+  }
+}

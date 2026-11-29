@@ -8,23 +8,36 @@ Built for Homingo Hackathon Edition 01 (statement B3, *The AI on-call engineer*)
 
 ## Results
 
-8 real incidents injected into a running service, with an agent on a free Gemini model
-(`gemini-flash-lite-latest`), all checks strict:
+Incidents injected into a running service under live traffic. The agent ran on a **free** Gemini model
+(`gemini-flash-lite-latest`) with every check strict.
 
-| Metric | Result |
-|---|---|
-| Incidents resolved and verified in live traffic | **8 / 8** |
-| Correct culprit commit identified | **100%** |
-| Repro test: green on last good release → red on broken release → green on fix | **100%** |
-| Fix stayed in scope (touched only files the incident involved) | **100%** |
-| Median time from page to verified fix | **144 s** |
-| Half-fixes caught by the live check and then corrected | 1 (F05) |
-| Average model calls per incident | 13 |
+| | Main set (8 scenarios × up to 3 trials) | **Held-out set** (6 new scenarios, 1 trial) |
+|---|---|---|
+| Resolved and verified in live traffic | **18 / 18** | **6 / 6** |
+| Correct culprit commit | 18 / 18 | 6 / 6 |
+| Repro test green on last good → red on broken → green on fix | 18 / 18 | 6 / 6 |
+| Fix stayed in scope (only files the incident involved) | 18 / 18 | 6 / 6 |
+| Median time from page to verified fix | 128 s | 122 s |
+| Slowest | 228 s | 264 s |
+| Half-fixes caught by the live check, then corrected | 1 | 0 |
+| Model calls per incident (avg) | 13.4 | 16.5 |
 
-Full table: [results/2026-11-29_flash-lite.md](results/2026-11-29_flash-lite.md).
+**Held-out means held out.** The agent code was frozen and tagged
+[`agent-v1`](https://github.com/vinuah-dev/nightshift/releases/tag/agent-v1) *before* the held-out scenarios
+were written, and it did not change before they ran. They cover bug types the agent had never seen: a
+missing request header, a slow synchronous dependency, a shrunken connection pool, a half-finished column
+rename, an uninstalled package, and a join on the wrong column. Two of them (H04, H06) are hard: H04 can't
+be fixed by reverting code, because the migration has already renamed the production column.
 
-**Caveats.** These are 8 scenarios we wrote ourselves, each run once. Held-out scenarios (written after the
-agent was frozen) and repeated trials are in progress.
+One more main-set trial (F03, trial 2) did not finish because the free model's daily quota ran out. It is
+counted as unfinished, not as resolved.
+
+Raw data: [main](results/2026-11-29_flash-lite.md) · [repeats](results/2026-11-29_flash-lite_repeats.md) ·
+[held-out](results/2026-11-29_flash-lite_heldout.md) · CSVs alongside.
+
+**Caveats.** We wrote all the scenarios ourselves, and the service is a realistic but small app. The
+numbers show the method works end to end with proof attached; they are not a benchmark of real-world
+incident coverage.
 
 ## How an incident goes
 
@@ -56,7 +69,7 @@ dropped index stays dropped; the agent wrote a new migration instead.
 | Path | What it is |
 |---|---|
 | `shoplite/` | The service under test: FastAPI + SQLite shop API with JSON logs, metrics, a DB pool, payments |
-| `faults/` | 8 incident scenarios (bad deploys, a dropped index, config, connection and memory leaks, retry storm, feature flag), each with hidden ground truth |
+| `faults/` | 8 main scenarios (bad deploys, a dropped index, config, connection and memory leaks, retry storm, feature flag) and 6 in `faults/heldout/`, each with hidden ground truth |
 | `nightshift/lab.py` | Spins up a fresh service with real git history (multiple authors, harmless decoy commits), traffic and a process supervisor, then deploys a fault |
 | `nightshift/monitor.py` | Learns a baseline, alerts on error rate, latency, memory and service down |
 | `nightshift/triage.py` | Deterministic incident packet: new error signatures, warning deltas, metrics, deploys, commits |
@@ -74,7 +87,8 @@ python -m nightshift.llm check    # lists models your key can use and tests tool
 
 python -m nightshift.lab run F04            # just break it and watch the alert
 python -m nightshift.oncall F04             # full incident: page -> fix -> verified
-python -m nightshift.eval                   # all scenarios -> results/
+python -m nightshift.eval                   # main scenarios -> results/
+python -m nightshift.eval --set heldout     # held-out scenarios
 python -m nightshift.oncall F02 --llm scripted   # pipeline test with a replayed plan, no key needed
 ```
 

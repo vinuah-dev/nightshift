@@ -1,0 +1,34 @@
+{
+  "id": "H01",
+  "title": "New analytics code requires a header old clients never send",
+  "category": "bad_deploy",
+  "difficulty": "easy",
+  "heldout": true,
+  "commits": [
+    {"harmless": "coupon"},
+    {
+      "culprit": true,
+      "author": "Priya Nair",
+      "message": "feat: track client version on orders",
+      "edits": [
+        {
+          "file": "app/main.py",
+          "find": "def create_order(body: OrderIn):\n    with db.connection() as c:",
+          "replace": "def create_order(body: OrderIn, request: Request):\n    client_version = request.headers[\"x-client-version\"]\n    with db.connection() as c:"
+        },
+        {
+          "file": "app/main.py",
+          "find": "    metrics.order_created(total)\n    return doc",
+          "replace": "    metrics.order_created(total)\n    log.info(\"order created\", extra={\"order_id\": order_id, \"client_version\": client_version})\n    return doc"
+        }
+      ]
+    },
+    {"harmless": "readme"}
+  ],
+  "truth": {
+    "signal": "HighErrorRate on POST /orders (all orders)",
+    "files": ["app/main.py"],
+    "root_cause": "create_order indexes request.headers['x-client-version']; clients don't send it, so KeyError on every order",
+    "accepted_fixes": ["request.headers.get(...) with a default", "revert"]
+  }
+}

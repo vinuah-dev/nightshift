@@ -281,7 +281,7 @@ def main(argv=None):
     sub.add_parser("list")
     args = p.parse_args(argv)
     if args.cmd == "list":
-        for sid in scenarios.all_ids():
+        for sid in scenarios.all_ids("all"):
             s = scenarios.load(sid)
             print(f"{sid}  {s['title']}")
         return 0

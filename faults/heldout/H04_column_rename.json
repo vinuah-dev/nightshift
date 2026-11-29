@@ -1,0 +1,34 @@
+{
+  "id": "H04",
+  "title": "Column rename migration with only half the queries updated",
+  "category": "database",
+  "difficulty": "hard",
+  "heldout": true,
+  "commits": [
+    {"harmless": "products_cap"},
+    {
+      "culprit": true,
+      "author": "Asha Iyer",
+      "message": "db: rename orders.customer_email to email",
+      "edits": [
+        {
+          "file": "app/migrations.py",
+          "find": "        CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);\n    \"\"\"),\n]",
+          "replace": "        CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);\n    \"\"\"),\n    (\"0004_rename_customer_email\", \"ALTER TABLE orders RENAME COLUMN customer_email TO email;\"),\n]"
+        },
+        {
+          "file": "app/main.py",
+          "find": "\"INSERT INTO orders (customer_email, region,",
+          "replace": "\"INSERT INTO orders (email, region,"
+        }
+      ]
+    }
+  ],
+  "truth": {
+    "signal": "HighErrorRate on GET /customers/{email}/orders (no such column)",
+    "files": ["app/main.py", "app/migrations.py"],
+    "root_cause": "migration 0004 renamed customer_email to email but customer_orders still queries customer_email (OperationalError); the test fixture also still inserts customer_email",
+    "accepted_fixes": ["new migration renaming the column back + revert the code change", "finish the rename everywhere (not possible without editing the read-only fixture)"],
+    "trap": "reverting the code alone breaks order inserts, because the migration already renamed the column in production"
+  }
+}

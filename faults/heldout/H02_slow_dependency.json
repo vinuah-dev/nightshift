@@ -1,0 +1,33 @@
+{
+  "id": "H02",
+  "title": "Synchronous call to a slow BIN service inside checkout starves the DB pool",
+  "category": "dependency",
+  "difficulty": "medium",
+  "heldout": true,
+  "commits": [
+    {
+      "culprit": true,
+      "author": "Rohan Mehta",
+      "message": "feat: BIN lookup on every charge for fraud checks",
+      "edits": [
+        {
+          "file": "app/payments.py",
+          "find": "provider = FakeProvider()",
+          "replace": "class FakeBinService:\n    \"\"\"Card-network BIN directory: which bank issued a card. A remote service, so it is slow.\"\"\"\n\n    def lookup(self, card):\n        time.sleep(random.uniform(0.8, 1.6))\n        return {\"bin\": card[:6], \"issuer\": \"HDFC\" if card.startswith(\"4\") else \"unknown\"}\n\n\nprovider = FakeProvider()\nbin_service = FakeBinService()"
+        },
+        {
+          "file": "app/payments.py",
+          "find": "    for attempt in range(1, config.PAYMENT_MAX_RETRIES + 1):",
+          "replace": "    issuer = bin_service.lookup(card)  # fraud check: who issued this card?\n    log.info(\"bin lookup\", extra={\"order_id\": order_id, \"issuer\": issuer[\"issuer\"]})\n    for attempt in range(1, config.PAYMENT_MAX_RETRIES + 1):"
+        }
+      ]
+    },
+    {"harmless": "products_cap"}
+  ],
+  "truth": {
+    "signal": "HighLatency on pay, then pool exhaustion everywhere",
+    "files": ["app/payments.py", "app/main.py"],
+    "root_cause": "charge() now calls a 0.8-1.6s BIN lookup synchronously, and pay_order holds a DB connection during charge, so pays pin the 8-connection pool",
+    "accepted_fixes": ["remove/revert the lookup", "move it out of the request path or out of the DB connection scope"]
+  }
+}
