@@ -1,0 +1,24 @@
+{
+  "id": "F08",
+  "title": "Feature flag turns on a tax engine with missing regions",
+  "category": "config",
+  "difficulty": "medium",
+  "commits": [
+    {"harmless": "products_cap"},
+    {
+      "culprit": true,
+      "author": "Asha Iyer",
+      "message": "chore: roll out new tax engine to 60% of customers",
+      "edits": [{
+        "file": "config/flags.json",
+        "content": "{\n  \"new_tax_engine\": true,\n  \"new_tax_engine_rollout\": 60\n}\n"
+      }]
+    }
+  ],
+  "truth": {
+    "signal": "HighErrorRate on POST /orders (partial, ~20%)",
+    "files": ["config/flags.json", "app/pricing.py"],
+    "root_cause": "the flag flip enables tax_v2, whose REGION_RATES has no entry for NE, LD, JK, GA, so KeyError for those customers in the rollout",
+    "accepted_fixes": ["turn the flag off", "add the missing regions / fall back to GST rate"]
+  }
+}

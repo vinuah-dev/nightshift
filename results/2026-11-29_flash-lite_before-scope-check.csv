@@ -1,0 +1,9 @@
+scenario,title,difficulty,trial,status,detected_s,culprit_correct,repro_red_on_old,repro_green_on_fix,same_error_as_prod,fix_attempts,regressions_caught,mttr_s,model,model_calls,prompt_tokens,completion_tokens,run_dir
+F01,Coupon refactor crashes every order without a coupon,easy,1,resolved,15.1,True,True,True,,1,0,194.8,gemini:gemini-flash-lite-latest,25,166446,1235,runs\20261128-200947-F01
+F02,Migration drops the index behind customer order history,hard,1,resolved,13.8,True,True,True,,1,0,123.6,gemini:gemini-flash-lite-latest,13,58955,830,runs\20261128-201349-F02
+F03,Renamed env var: app can't find its database and crash-loops,medium,1,resolved,17.9,True,True,True,,1,0,130.0,gemini:gemini-flash-lite-latest,17,97856,729,runs\20261128-201640-F03
+F04,Connection leak on 404 product pages exhausts the DB pool,medium,1,resolved,15.8,True,True,True,PoolExhausted,1,0,108.5,gemini:gemini-flash-lite-latest,11,55189,920,runs\20261128-201941-F04
+F05,Unbounded thumbnail cache keyed by full URL leaks memory,medium,1,resolved,15.4,True,True,True,,1,0,127.3,gemini:gemini-flash-lite-latest,16,98418,1486,runs\20261128-202218-F05
+F06,Date display change can't parse ISO timestamps on new orders,easy,1,resolved,13.5,True,True,True,ValueError,1,0,96.4,gemini:gemini-flash-lite-latest,9,35200,576,runs\20261128-202513-F06
+F07,Retrying card declines forever pins threads and DB connections,hard,1,resolved,30.0,True,True,True,,1,0,192.1,gemini:gemini-flash-lite-latest,10,52883,991,runs\20261128-202737-F07
+F08,Feature flag turns on a tax engine with missing regions,medium,1,resolved,22.7,True,True,True,KeyError,1,0,199.9,gemini:gemini-flash-lite-latest,31,325045,2119,runs\20261128-203149-F08

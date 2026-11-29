@@ -1,0 +1,25 @@
+{
+  "id": "F04",
+  "title": "Connection leak on 404 product pages exhausts the DB pool",
+  "category": "resource_leak",
+  "difficulty": "medium",
+  "commits": [
+    {"harmless": "coupon"},
+    {
+      "culprit": true,
+      "author": "Rohan Mehta",
+      "message": "feat: related products on the product page, same connection",
+      "edits": [{
+        "file": "app/main.py",
+        "find": "    with db.connection() as c:\n        row = c.execute(\"SELECT * FROM products WHERE id = ?\", (pid,)).fetchone()\n        if row is None:\n            raise HTTPException(404, \"product not found\")\n        product = dict(row)\n",
+        "replace": "    c = db.pool().acquire()\n    row = c.execute(\"SELECT * FROM products WHERE id = ?\", (pid,)).fetchone()\n    if row is None:\n        raise HTTPException(404, \"product not found\")\n    product = dict(row)\n    product[\"related\"] = [dict(r) for r in c.execute(\n        \"SELECT id, name, price FROM products WHERE category = ? AND id != ? LIMIT 4\",\n        (product[\"category\"], pid))]\n    db.pool().release(c)\n"
+      }]
+    }
+  ],
+  "truth": {
+    "signal": "HighErrorRate / HighLatency on all DB routes; logs show PoolExhausted",
+    "files": ["app/main.py"],
+    "root_cause": "get_product acquires a pool connection manually and never releases it when it raises 404, so every missing-product request leaks one of 8 connections",
+    "accepted_fixes": ["use the db.connection() context manager / try-finally release", "revert"]
+  }
+}

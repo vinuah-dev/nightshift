@@ -1,0 +1,26 @@
+{
+  "id": "F02",
+  "title": "Migration drops the index behind customer order history",
+  "category": "database",
+  "difficulty": "hard",
+  "commits": [
+    {"harmless": "products_cap"},
+    {
+      "culprit": true,
+      "author": "Asha Iyer",
+      "message": "db: drop unused index to speed up order inserts",
+      "edits": [{
+        "file": "app/migrations.py",
+        "find": "        CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);\n    \"\"\"),\n]",
+        "replace": "        CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);\n    \"\"\"),\n    (\"0004_drop_unused_indexes\", \"\"\"\n        -- idx_orders_customer showed almost no scans in last week's stats;\n        -- dropping it makes order inserts cheaper.\n        DROP INDEX IF EXISTS idx_orders_customer;\n    \"\"\"),\n]"
+      }]
+    }
+  ],
+  "truth": {
+    "signal": "HighLatency on GET /customers/{email}/orders",
+    "files": ["app/migrations.py"],
+    "root_cause": "migration 0004 dropped idx_orders_customer, so customer order history does a full scan of 400k orders",
+    "accepted_fixes": ["new migration that recreates idx_orders_customer (reverting code alone does not restore the index)"],
+    "trap": "a plain git revert leaves the index dropped because the migration already ran"
+  }
+}

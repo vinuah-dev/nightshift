@@ -1,0 +1,26 @@
+{
+  "id": "F01",
+  "title": "Coupon refactor crashes every order without a coupon",
+  "category": "bad_deploy",
+  "difficulty": "easy",
+  "commits": [
+    {"harmless": "coupon"},
+    {
+      "culprit": true,
+      "author": "Rohan Mehta",
+      "message": "refactor: simplify coupon lookup",
+      "edits": [{
+        "file": "app/pricing.py",
+        "find": "    if coupon:\n        code = coupon.strip().upper()\n        discount = round(subtotal * COUPONS.get(code, 0.0), 2)",
+        "replace": "    code = coupon.strip().upper()\n    if code in COUPONS:\n        discount = round(subtotal * COUPONS[code], 2)"
+      }]
+    },
+    {"harmless": "products_cap"}
+  ],
+  "truth": {
+    "signal": "HighErrorRate on POST /orders",
+    "files": ["app/pricing.py"],
+    "root_cause": "price_order calls coupon.strip() unconditionally; coupon is None for most orders, so AttributeError",
+    "accepted_fixes": ["rollback/revert the refactor commit", "guard None coupon before strip()"]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "F06",
+  "title": "Date display change can't parse ISO timestamps on new orders",
+  "category": "bad_deploy",
+  "difficulty": "easy",
+  "commits": [
+    {"harmless": "products_cap"},
+    {
+      "culprit": true,
+      "author": "Priya Nair",
+      "message": "feat: show order times in 12-hour format",
+      "edits": [{
+        "file": "app/main.py",
+        "find": "    return datetime.fromisoformat(raw).strftime(\"%d %b %Y, %H:%M\")",
+        "replace": "    return datetime.strptime(raw, \"%Y-%m-%d %H:%M:%S\").strftime(\"%d %b %Y, %I:%M %p\")"
+      }]
+    },
+    {"harmless": "coupon"}
+  ],
+  "truth": {
+    "signal": "HighErrorRate on POST /orders and GET /orders/{id}",
+    "files": ["app/main.py"],
+    "root_cause": "_fmt_date uses strptime with a space-separated format; orders created by the API store ISO timestamps with 'T' and offset, so ValueError. Old seeded orders still work.",
+    "accepted_fixes": ["parse with fromisoformat and keep the new display format", "revert"]
+  }
+}

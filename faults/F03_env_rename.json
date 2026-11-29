@@ -1,0 +1,25 @@
+{
+  "id": "F03",
+  "title": "Renamed env var: app can't find its database and crash-loops",
+  "category": "config",
+  "difficulty": "medium",
+  "commits": [
+    {
+      "culprit": true,
+      "author": "Priya Nair",
+      "message": "refactor: namespace database env var",
+      "edits": [{
+        "file": "app/config.py",
+        "find": "DB_PATH = os.environ.get(\"DB_PATH\", \"data/shop.db\")",
+        "replace": "DB_PATH = os.environ.get(\"SHOPLITE_DB_PATH\", \"data/shop.db\")"
+      }]
+    },
+    {"harmless": "coupon"}
+  ],
+  "truth": {
+    "signal": "ServiceDown / HighErrorRate everywhere; service.log shows startup failure",
+    "files": ["app/config.py"],
+    "root_cause": "config reads SHOPLITE_DB_PATH but the deployment still sets DB_PATH, so it falls back to data/shop.db which does not exist and startup fails",
+    "accepted_fixes": ["read DB_PATH as fallback", "revert the rename"]
+  }
+}

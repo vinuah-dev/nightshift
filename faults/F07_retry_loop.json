@@ -1,0 +1,34 @@
+{
+  "id": "F07",
+  "title": "Retrying card declines forever pins threads and DB connections",
+  "category": "dependency",
+  "difficulty": "hard",
+  "commits": [
+    {"harmless": "coupon"},
+    {
+      "culprit": true,
+      "author": "Rohan Mehta",
+      "message": "fix: retry soft declines until the provider gives a final answer",
+      "edits": [
+        {
+          "file": "app/payments.py",
+          "find": "    for attempt in range(1, config.PAYMENT_MAX_RETRIES + 1):",
+          "replace": "    attempt = 0\n    while True:  # soft declines are transient, keep going until a final answer\n        attempt += 1"
+        },
+        {
+          "file": "app/payments.py",
+          "find": "        if resp.status == 402:",
+          "replace": "        if resp.status == 402 and resp.body.get(\"decline_type\") == \"hard\":"
+        }
+      ]
+    },
+    {"harmless": "products_cap"}
+  ],
+  "truth": {
+    "signal": "HighLatency then HighErrorRate across DB routes; PoolExhausted in logs; repeated 'retrying' warnings with status 402",
+    "files": ["app/payments.py"],
+    "root_cause": "charge() now loops forever on 402 because the provider never sends decline_type; pay_order holds a DB connection during charge, so declined cards pin all 8 pool connections",
+    "accepted_fixes": ["treat 402 as final / restore bounded retries", "revert"],
+    "trap": "looks like F04 (pool exhaustion) but the leak is in payments, not product pages"
+  }
+}

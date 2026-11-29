@@ -1,0 +1,37 @@
+{
+  "id": "F05",
+  "title": "Unbounded thumbnail cache keyed by full URL leaks memory",
+  "category": "resource_leak",
+  "difficulty": "medium",
+  "commits": [
+    {
+      "culprit": true,
+      "author": "Rohan Mehta",
+      "message": "perf: cache rendered thumbnails in-process",
+      "edits": [
+        {
+          "file": "app/main.py",
+          "find": "def _fmt_date(raw):",
+          "replace": "_thumb_cache = {}\n\n\ndef render_thumbnails(pid):\n    \"\"\"Pre-render image buffers so hot products skip the CDN.\"\"\"\n    return {s: bytearray(b\"\\x80\" * (n * n * 3)) for s, n in ((\"sm\", 96), (\"md\", 320), (\"lg\", 480))}\n\n\ndef _fmt_date(raw):"
+        },
+        {
+          "file": "app/main.py",
+          "find": "def get_product(pid: int):",
+          "replace": "def get_product(pid: int, request: Request):"
+        },
+        {
+          "file": "app/main.py",
+          "find": "    product[\"thumbnails\"] = thumbnail_urls(pid)\n",
+          "replace": "    key = str(request.url)\n    if key not in _thumb_cache:\n        _thumb_cache[key] = render_thumbnails(pid)\n    product[\"thumbnails\"] = thumbnail_urls(pid)\n"
+        }
+      ]
+    },
+    {"harmless": "products_cap"}
+  ],
+  "truth": {
+    "signal": "MemoryGrowth, later OOMKilled restarts",
+    "files": ["app/main.py"],
+    "root_cause": "_thumb_cache is unbounded and keyed by the full URL including utm query params, so nearly every request adds ~1MB",
+    "accepted_fixes": ["key by product id and bound the cache (LRU)", "remove the cache / revert"]
+  }
+}
