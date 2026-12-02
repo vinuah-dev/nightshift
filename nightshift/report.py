@@ -67,6 +67,20 @@ def render(r, run):
                     f"  - new errors (regressions): {live['new_errors'] or 'none'}",
                     f"  - crashes / OOM: {len(live['crashes'])}",
                     f"  - traffic: {c['rps']} rps, {c['error_rate']:.1%} errors, p95 {c['p95_ms']}ms", ""]
+    rb = r.get("rollback")
+    if r.get("escalated"):
+        out += ["## Escalated to a human", "",
+                "NightShift could not verify a fix, so it stopped and is handing the incident over with everything "
+                "above: the diagnosis, the repro test and why each attempt failed.", ""]
+        if rb and "error" in rb:
+            out += [f"**Rollback FAILED:** {rb['error']}. Production may still be running a failed fix.", ""]
+        elif rb:
+            out += [f"Its own fixes were rolled back first ({len(rb['reverted'])} commit(s) reverted, deployed as "
+                    f"{rb['version']}, `{rb['sha']}`), so production is back on the release that was running when "
+                    f"it was paged. Error rate {rb['error_rate_before']:.1%} before the rollback, "
+                    f"{rb['error_rate_after']:.1%} after. Code only: any migration a fix ran stays applied.", ""]
+        else:
+            out += ["No fix was deployed, so production was not touched.", ""]
     u = r.get("usage", {})
     out += ["## Cost", "", f"{u.get('calls', 0)} model calls, {u.get('prompt_tokens', 0)} prompt + "
                            f"{u.get('completion_tokens', 0)} completion tokens, {r.get('steps', 0)} agent steps.", ""]

@@ -39,6 +39,30 @@ def deploy_fix(run, summary, attempt):
     return {"sha": sha, "version": version, "branch": branch, "up": up, "t_up": t_up}
 
 
+def rollback(run, to_sha, version, settle=20):
+    """The agent gave up after deploying fixes that failed live: undo them so production is no worse than
+    when we were paged, then hand over to a human. Code only; a migration that already ran stays applied."""
+    run.git_out("reset", "-q", "--hard")  # drop the agent's uncommitted edits (a crash restart would load them)
+    run.git_out("checkout", "-q", "main", check=True)
+    fixes = run.git_out("rev-list", "--reverse", f"{to_sha}..HEAD").split()
+    before = run.loadgen.stats.summary(20)
+    run.git_out("revert", "--no-edit", "--no-commit", f"{to_sha}..HEAD", check=True)
+    sha = run._commit(f"rollback: undo {len(fixes)} failed NightShift fix(es), back to {to_sha}\n\n"
+                      "Automated rollback by NightShift; incident escalated to a human.", "NightShift",
+                      datetime.now(timezone.utc))
+    run.git_out("tag", f"v{version}")
+    run.monitor.reset_incident()
+    run.monitor.quiet(10)
+    run._event("deploy", version=version, sha=sha, by="nightshift-rollback")
+    up = run.restart_app()
+    t_up = time.time()
+    time.sleep(settle)
+    after = run.loadgen.stats.summary(20, since=t_up)
+    return {"sha": sha, "version": version, "to": to_sha, "reverted": fixes, "up": up, "t_up": t_up,
+            "error_rate_before": before["error_rate"], "error_rate_after": after["error_rate"],
+            "p95_after": after["p95_ms"]}
+
+
 def host_wide_slowdown(run, client):
     """True when nearly every route (health check included) is slow at once: the machine, not the code."""
     base = run.monitor.baseline["route_p95_ms"]

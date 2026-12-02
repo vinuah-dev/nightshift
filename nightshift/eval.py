@@ -19,7 +19,7 @@ RESULTS = ROOT / "results"
 
 FIELDS = ["scenario", "title", "difficulty", "trial", "status", "detected_s", "culprit_correct",
           "repro_green_on_good", "repro_red_on_old", "repro_green_on_fix", "same_error_as_prod", "scope_ok",
-          "out_of_scope_files", "fix_attempts", "regressions_caught",
+          "out_of_scope_files", "fix_attempts", "regressions_caught", "rolled_back",
           "mttr_s", "model", "model_calls", "prompt_tokens", "completion_tokens", "run_dir"]
 
 
@@ -47,6 +47,7 @@ def row(sid, trial, result, run):
         "out_of_scope_files": " ".join(out_of_scope),
         "same_error_as_prod": rg.get("matches_production_error") or "",
         "fix_attempts": len(atts), "regressions_caught": regress,
+        "rolled_back": "error" not in result["rollback"] if result.get("rollback") else "",
         "mttr_s": result.get("mttr_s", ""), "model": result.get("llm", ""),
         "model_calls": u.get("calls", 0), "prompt_tokens": u.get("prompt_tokens", 0),
         "completion_tokens": u.get("completion_tokens", 0), "run_dir": str(run.dir.relative_to(ROOT)),

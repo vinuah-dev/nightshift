@@ -26,16 +26,24 @@ def _step(fn, *args):
         return {"status": "llm_error", "summary": None, "error": str(e)}
 
 
-def _say(t0, msg):
+_PROGRESS = None  # logs/oncall.jsonl of the current run; the dashboard tails it
+
+
+def _say(t0, msg, stage="info", **data):
     print(f"[{time.time() - t0:6.1f}s] {msg}", flush=True)
+    if _PROGRESS:
+        with open(_PROGRESS, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "stage": stage, "msg": msg, **data}, default=str) + "\n")
 
 
 def oncall(sid, llm_mode="env", port=8100, warmup=20, live_watch=45):
     scenario = scenarios.load(sid)
     run = Run(scenario["id"], port=port)
     run.prepare()
+    global _PROGRESS
+    _PROGRESS = run.logs / "oncall.jsonl"
     t0 = time.time()
-    _say(t0, f"run dir {run.dir}")
+    _say(t0, f"run dir {run.dir}", "started", scenario=scenario["id"], title=scenario["title"])
     result = {"scenario": scenario["id"], "title": scenario["title"], "status": "failed", "attempts": []}
     try:
         run.start_app()
@@ -43,24 +51,24 @@ def oncall(sid, llm_mode="env", port=8100, warmup=20, live_watch=45):
         time.sleep(warmup + 4)
         run.deploy_scenario(scenario)
         t_fault = time.time()
-        _say(t0, f"deployed fault {scenario['id']}: {scenario['title']}")
+        _say(t0, f"deployed fault {scenario['id']}: {scenario['title']}", "fault_deployed")
         while not run.monitor.alerts and time.time() - t_fault < 120:
             time.sleep(1)
         if not run.monitor.alerts:
-            _say(t0, "no alert fired; nothing to do")
+            _say(t0, "no alert fired; nothing to do", "not_detected")
             result["status"] = "not_detected"
             return result, run
         time.sleep(4)  # let a little more evidence accumulate, like a human opening the laptop
         alerts = list(run.monitor.alerts)
         t_alert = alerts[0]["ts"]
-        _say(t0, f"PAGED: {alerts[0]['name']}: {alerts[0]['summary']}")
+        _say(t0, f"PAGED: {alerts[0]['name']}: {alerts[0]['summary']}", "paged", alert=alerts[0])
 
         llm = ChatClient() if llm_mode == "env" else None
         if llm_mode == "scripted":
             from .scripted import ScriptedLLM
             llm = ScriptedLLM(scenario["id"], run.truth)
         result["llm"] = llm.label
-        _say(t0, f"agent: {llm.label}")
+        _say(t0, f"agent: {llm.label}", "agent", llm=llm.label)
 
         packet, sigs = triage.packet(run, alerts)
         (run.dir / "packet.md").write_text(packet, encoding="utf-8")
@@ -73,23 +81,27 @@ def oncall(sid, llm_mode="env", port=8100, warmup=20, live_watch=45):
         outcome = _step(agent.start, packet)
         for attempt in range(1, MAX_ATTEMPTS + 1):
             if outcome["status"] != "ready":
-                _say(t0, f"agent stopped without a fix ({outcome['status']}) {outcome.get('error', '')}")
+                _say(t0, f"agent stopped without a fix ({outcome['status']}) {outcome.get('error', '')}", "agent_stopped",
+                     status=outcome["status"])
                 if outcome["status"] == "llm_error":
                     result["status"] = "llm_error"
                     result["error"] = outcome["error"]
                 break
-            _say(t0, f"attempt {attempt}: fix ready: {outcome['summary']}")
+            _say(t0, f"attempt {attempt}: fix ready: {outcome['summary']}", "fix_ready", attempt=attempt)
             rg = verify.red_green(run, broken_sha, incident_sigs, good_sha)
             _say(t0, f"  repro test on last good release: {'GREEN' if rg['good'] else 'FAILS (bad)'}; "
                      f"on broken release: {'RED (fails, good)' if rg['red'] else 'passes (bad)'}; "
                      f"on fix: {'GREEN' if rg['green'] else 'still failing'}"
                      + (f"; same error as production: {rg['matches_production_error']}"
-                        if rg["matches_production_error"] else ""))
+                        if rg["matches_production_error"] else ""), "red_green", attempt=attempt,
+                 good=rg["good"], red=rg["red"], green=rg["green"], same_error=rg["matches_production_error"])
             rec = {"attempt": attempt, "summary": outcome["summary"], "red_green": rg,
                    "diff": run.git_out("diff", "HEAD")}
             if not (rg["red"] and rg["green"] and rg["good"] is not False):
                 rec["result"] = "blocked: repro test not green->red->green"
                 result["attempts"].append(rec)
+                if attempt == MAX_ATTEMPTS:
+                    break
                 outcome = _step(agent.resume, "Final check failed: the repro test must PASS on the last good "
                                 "release, FAIL on the broken release and PASS on your fix. Good release: "
                                 f"{rg['good']}, red on broken: {rg['red']}, green on fix: {rg['green']}.\n"
@@ -98,7 +110,8 @@ def oncall(sid, llm_mode="env", port=8100, warmup=20, live_watch=45):
             dep = verify.deploy_fix(run, outcome["summary"], attempt)
             rec["deploy"] = dep
             rec["diff"] = run.git_out("show", "--format=", dep["sha"])
-            _say(t0, f"  deployed {dep['version']} ({dep['sha']}); watching live traffic {live_watch}s")
+            _say(t0, f"  deployed {dep['version']} ({dep['sha']}); watching live traffic {live_watch}s", "fix_deployed",
+                 attempt=attempt, version=dep["version"], sha=dep["sha"], watch=live_watch)
             live = verify.live_check(run, dep["t_up"], before_sigs, incident_sigs, watch=live_watch)
             rec["live"] = {k: v for k, v in live.items() if k not in ("still_failing", "new_errors")}
             rec["live"]["still_failing"] = {s: d["count"] for s, d in live["still_failing"].items()}
@@ -109,11 +122,30 @@ def oncall(sid, llm_mode="env", port=8100, warmup=20, live_watch=45):
                 result["status"] = "resolved"
                 result["t_resolved"] = time.time()
                 _say(t0, f"  VERIFIED: no alerts, no new errors, error rate {live['client']['error_rate']:.1%}, "
-                         f"p95 {live['client']['p95_ms']}ms")
+                         f"p95 {live['client']['p95_ms']}ms", "verified", attempt=attempt)
                 break
             rec["result"] = "live check failed"
-            _say(t0, "  live check FAILED: " + verify.feedback(live).splitlines()[1])
+            _say(t0, "  live check FAILED: " + verify.feedback(live).splitlines()[1], "live_failed", attempt=attempt)
+            if attempt == MAX_ATTEMPTS:
+                break  # out of attempts: don't spend more model calls on a fix nobody will deploy
             outcome = _step(agent.resume, verify.feedback(live))
+
+        deployed = [a for a in result["attempts"] if a.get("deploy")]
+        if result["status"] != "resolved" and deployed:
+            # never leave production worse than we found it: undo our fixes, then escalate with the evidence
+            version = f"1.4.{2 + len(deployed)}"
+            _say(t0, f"giving up: rolling back to the paged release ({broken_sha}) as {version}", "rolling_back")
+            try:
+                rb = verify.rollback(run, broken_sha, version)
+                result["rollback"] = rb
+                _say(t0, f"  rolled back ({rb['sha']}): error rate {rb['error_rate_before']:.0%} before, "
+                         f"{rb['error_rate_after']:.0%} after; escalated to a human with the report",
+                     "rolled_back", **{k: rb[k] for k in ("sha", "version", "error_rate_before", "error_rate_after")})
+            except Exception as e:  # a failed rollback is itself something the human must know first
+                result["rollback"] = {"error": str(e)}
+                _say(t0, f"  ROLLBACK FAILED: {e}", "rollback_failed")
+        if result["status"] != "resolved":
+            result["escalated"] = True
 
         result.update({
             "diagnosis": tb.diagnosis, "truth": run.truth, "usage": llm.usage, "steps": agent.steps,

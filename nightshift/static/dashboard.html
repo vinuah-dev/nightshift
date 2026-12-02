@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NightShift</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f3f0; --surface: #fcfcfb; --surface-2: #efeeea; --line: #e2e0da;
+  --text: #0b0b0b; --text-2: #52514e; --muted: #8a8983;
+  --series: #2a78d6; --series-soft: rgba(42,120,214,.12);
+  --good: #0a7d32; --good-bg: #e3f4e8; --bad: #c62828; --bad-bg: #fbe7e6; --warn: #a86400; --warn-bg: #fdf0d8;
+  --accent: #6250d6;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111110; --surface: #1a1a19; --surface-2: #232321; --line: #2f2f2c;
+    --text: #f0efec; --text-2: #c3c2b7; --muted: #8b8a82;
+    --series: #3987e5; --series-soft: rgba(57,135,229,.16);
+    --good: #4cc97a; --good-bg: #15301f; --bad: #ff7b72; --bad-bg: #3a1a18; --warn: #f0b54a; --warn-bg: #3a2b10;
+    --accent: #9085e9;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111110; --surface: #1a1a19; --surface-2: #232321; --line: #2f2f2c;
+  --text: #f0efec; --text-2: #c3c2b7; --muted: #8b8a82;
+  --series: #3987e5; --series-soft: rgba(57,135,229,.16);
+  --good: #4cc97a; --good-bg: #15301f; --bad: #ff7b72; --bad-bg: #3a1a18; --warn: #f0b54a; --warn-bg: #3a2b10;
+  --accent: #9085e9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+button, select { font: inherit; color: inherit; }
+code, pre { font-family: var(--mono); font-size: 12.5px; }
+pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.top { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+.brand { font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+.brand span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 8px; }
+.start { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+select, .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 10px; }
+.btn { cursor: pointer; }
+.btn.primary { background: var(--text); color: var(--surface); border-color: var(--text); font-weight: 600; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 58px); }
+.side { border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; max-height: calc(100vh - 58px); position: sticky; top: 58px; }
+.side h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 16px 6px; }
+.runitem { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 16px; cursor: pointer; border-left: 3px solid transparent; }
+.runitem:hover { background: var(--surface-2); }
+.runitem.sel { background: var(--surface-2); border-left-color: var(--series); }
+.runitem .l1 { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.runitem .l2 { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.pill.good { background: var(--good-bg); color: var(--good); }
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+main { padding: 20px 24px 60px; min-width: 0; }
+.empty { color: var(--muted); padding: 60px 0; text-align: center; }
+.head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.head h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+.head .sub { color: var(--muted); font-size: 13px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin: 16px 0; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 26px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.tile .v small { font-size: 13px; color: var(--text-2); font-weight: 500; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
+.card h2 .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--muted); }
+.stages { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 6px; }
+.stage { border-top: 3px solid var(--line); padding-top: 8px; font-size: 12.5px; }
+.stage .n { font-weight: 600; }
+.stage .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.stage.done { border-color: var(--good); }
+.stage.cur { border-color: var(--series); }
+.stage.cur .n::after { content: " …"; }
+.stage.fail { border-color: var(--bad); }
+.charts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+.chart .ct { font-size: 12.5px; color: var(--text-2); display: flex; justify-content: space-between; gap: 8px; }
+.chart .ct b { color: var(--text); font-variant-numeric: tabular-nums; }
+.chart svg { width: 100%; height: 150px; display: block; overflow: visible; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); margin-top: 8px; }
+.legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
+.grid2 { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 14px; align-items: start; }
+.feed { max-height: 640px; overflow-y: auto; margin: 0 -16px; padding: 0 16px; }
+.phase { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--accent); font-weight: 700; margin: 12px 0 4px; display: flex; align-items: center; gap: 8px; }
+.phase::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.step { border-radius: 8px; padding: 5px 8px; margin: 0 -8px; }
+.step.tool { cursor: pointer; }
+.step.tool:hover { background: var(--surface-2); }
+.step .row { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.step .ts { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; width: 42px; flex: none; }
+.step .tn { font-family: var(--mono); font-size: 12px; font-weight: 600; flex: none; }
+.step .ar { color: var(--text-2); font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.step.key .tn { color: var(--accent); }
+.step .body { display: none; margin: 6px 0 4px 50px; background: var(--surface-2); border-radius: 6px; padding: 8px 10px; max-height: 340px; overflow: auto; }
+.step.open .body { display: block; }
+.step.thought { color: var(--text-2); font-style: italic; }
+.step.feedback .body, .step.thought .body { display: block; }
+.step.feedback { background: var(--warn-bg); }
+.rg { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin: 8px 0; }
+.rgbox { border-radius: 10px; padding: 10px; border: 1px solid var(--line); }
+.rgbox .k { font-size: 12px; color: var(--text-2); }
+.rgbox .v { font-weight: 700; font-size: 15px; margin-top: 2px; }
+.rgbox.pass { background: var(--good-bg); border-color: transparent; } .rgbox.pass .v { color: var(--good); }
+.rgbox.fail { background: var(--bad-bg); border-color: transparent; } .rgbox.fail .v { color: var(--bad); }
+.rgbox .x { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
+.checks { list-style: none; padding: 0; margin: 6px 0; }
+.checks li { padding: 3px 0 3px 26px; position: relative; }
+.checks li .ic { position: absolute; left: 0; width: 18px; font-weight: 700; }
+.checks .ok .ic { color: var(--good); } .checks .no .ic { color: var(--bad); }
+.kv { display: grid; grid-template-columns: 120px 1fr; gap: 4px 12px; font-size: 13px; }
+.kv .k { color: var(--muted); }
+.code { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; max-height: 360px; overflow: auto; }
+.diff .add { color: var(--good); } .diff .del { color: var(--bad); } .diff .hh { color: var(--accent); } .diff .fh { color: var(--muted); }
+details > summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin: 8px 0 6px; }
+.attempt { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.attempt:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
+.muted { color: var(--muted); }
+.links a { color: var(--series); margin-right: 12px; font-size: 13px; }
+.err { color: var(--bad); }
+@media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } .charts { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .layout { grid-template-columns: 1fr; } .side { position: static; max-height: 240px; border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; } .tiles { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .stages { grid-template-columns: repeat(4, minmax(0,1fr)); } .rg { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">NightShift <span>AI on-call engineer · ShopLite</span></div>
+  <div class="start">
+    <select id="scn" aria-label="Scenario"></select>
+    <select id="mode" aria-label="Agent">
+      <option value="env">Agent: model from .env</option>
+      <option value="scripted">Agent: scripted replay (F01/F02 only)</option>
+    </select>
+    <button class="btn primary" id="go">Break it &amp; page NightShift</button>
+  </div>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><h3>Incidents</h3><div id="runs"></div></nav>
+  <main id="main"><div class="empty">Pick an incident on the left, or break the service to start a new one.</div></main>
+</div>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const STATUS = { resolved: ["good", "Resolved"], running: ["live", "Live"], failed: ["bad", "Failed"],
+  llm_error: ["warn", "Model quota"], escalated: ["warn", "Escalated"], not_detected: ["warn", "No alert"], "no result": ["", "No result"] };
+let state = { runs: [], sel: null, data: null, timer: null, open: new Set(), hoverTs: null, stick: true };
+
+function mmss(sec) {
+  if (sec == null || isNaN(sec)) return "–";
+  const s = Math.round(sec), sign = s < 0 ? "−" : "", a = Math.abs(s);
+  return `${sign}${Math.floor(a / 60)}:${String(a % 60).padStart(2, "0")}`;
+}
+function pill(status, live) {
+  const [cls, label] = live ? ["live", "Live"] : (STATUS[status] || ["", status]);
+  return `<span class="pill ${cls}">${esc(label)}</span>`;
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+
+// ---------- sidebar ----------
+async function loadRuns() {
+  state.runs = await api("/api/runs");
+  $("#runs").innerHTML = state.runs.filter(r => r.scenario !== "baseline").map(r => `
+    <button class="runitem ${r.id === state.sel ? "sel" : ""}" data-id="${esc(r.id)}">
+      <div class="l1">${esc(r.scenario)} ${pill(r.status, r.status === "running")}
+        <span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">${r.mttr_s ? mmss(r.mttr_s) : ""}</span></div>
+      <div class="l2">${esc(r.title || "")}</div>
+      <div class="l2">${esc(r.id.slice(0, 8).replace(/(\d{4})(\d{2})(\d{2})/, "$3-$2-$1"))} ${esc(r.id.slice(9, 13).replace(/(\d\d)(\d\d)/, "$1:$2"))} UTC</div>
+    </button>`).join("") || `<div class="muted" style="padding:8px 16px">No runs yet.</div>`;
+}
+$("#runs").addEventListener("click", e => {
+  const b = e.target.closest(".runitem");
+  if (b) select(b.dataset.id);
+});
+
+async function loadScenarios() {
+  const sc = await api("/api/scenarios");
+  $("#scn").innerHTML = `<optgroup label="Main set">${sc.filter(s => !s.heldout).map(o).join("")}</optgroup>
+    <optgroup label="Held-out set">${sc.filter(s => s.heldout).map(o).join("")}</optgroup>`;
+  function o(s) { return `<option value="${esc(s.id)}">${esc(s.id)} · ${esc(s.title)}</option>`; }
+}
+$("#go").addEventListener("click", async () => {
+  const btn = $("#go");
+  btn.disabled = true; btn.textContent = "Deploying the bad release…";
+  try {
+    const r = await api("/api/incidents", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scenario: $("#scn").value, llm: $("#mode").value }) });
+    await loadRuns();
+    if (r.run) select(r.run);
+  } catch (e) { alert(e.message); }
+  btn.textContent = "Break it & page NightShift";
+  refreshActive();
+});
+async function refreshActive() {
+  const a = await api("/api/active").catch(() => ({}));
+  $("#go").disabled = !!a.running;
+  if (a.running) $("#go").textContent = `Incident ${a.scenario} in progress…`;
+  else $("#go").textContent = "Break it & page NightShift";
+}
+
+// ---------- detail ----------
+async function select(id) {
+  if (state.sel !== id) { state.open.clear(); state.stick = true; state.hoverTs = null; }
+  state.sel = id;
+  history.replaceState(null, "", "#" + id);
+  document.querySelectorAll(".runitem").forEach(b => b.classList.toggle("sel", b.dataset.id === id));
+  clearTimeout(state.timer);
+  await poll();
+}
+async function poll() {
+  const id = state.sel;
+  let d;
+  try { d = await api(`/api/runs/${encodeURIComponent(id)}`); } catch (e) { $("#main").innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
+  if (id !== state.sel) return;
+  const wasLive = state.data && state.data.id === id && !state.data.finished;
+  state.data = d;
+  render(d);
+  if (!d.finished && (d.live || Date.now() / 1000 - lastTs(d) < 30)) {
+    state.timer = setTimeout(poll, 1500);
+  } else if (wasLive) { loadRuns(); refreshActive(); }
+}
+function lastTs(d) {
+  const m = d.metrics[d.metrics.length - 1];
+  return m ? m.ts : 0;
+}
+
+function timeline(d) {
+  const r = d.result || {}, times = r.times || {};
+  const prog = s => d.progress.filter(p => p.stage === s);
+  const deploys = d.events.filter(e => e.event === "deploy");
+  const fault = times.fault_deployed || (prog("fault_deployed")[0] || {}).ts
+    || (deploys.find(e => e.by === "ci" && e.version !== "1.4.0") || {}).ts;
+  const paged = times.alert || (d.alerts[0] || {}).ts;
+  const first = d.agent[0] ? d.agent[0].t : null;
+  const ph = to => (d.agent.find(a => a.event === "phase" && a.to === to) || {}).t;
+  const fixDeploys = deploys.filter(e => e.by === "nightshift");
+  const rollback = deploys.find(e => e.by === "nightshift-rollback");
+  const verified = r.t_resolved || (prog("verified")[0] || {}).ts;
+  return { fault, paged, investigate: times.phase_investigate || first, repro: times.phase_repro || ph("repro"),
+    fix: times.phase_fix || ph("fix"), verify: (prog("fix_deployed")[0] || {}).ts || (fixDeploys[0] || {}).ts,
+    resolved: verified, fixDeploys, rollback, liveFails: prog("live_failed") };
+}
+
+function render(d) {
+  const r = d.result || {}, tl = timeline(d);
+  const status = d.finished ? (r.escalated && r.status === "failed" ? "escalated" : r.status) : (d.live ? "running" : "no result");
+  const title = r.title || (d.progress[0] || {}).title || "";
+  const scen = (d.run || {}).scenario;
+  const calls = r.usage ? r.usage.calls : d.agent.filter(a => a.event === "tool").length;
+  const attempts = r.attempts ? r.attempts.length : d.progress.filter(p => p.stage === "fix_ready").length;
+  const detect = tl.fault && tl.paged ? tl.paged - tl.fault : null;
+  const now = d.finished ? null : Date.now() / 1000;
+  const mttr = r.mttr_s ?? (tl.paged && now && d.live ? now - tl.paged : null);
+  const scroller = $(".feed");
+  const atBottom = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+
+  $("#main").innerHTML = `
+    <div class="head"><h1>${esc(scen)} · ${esc(title)}</h1>${pill(status, status === "running")}
+      <span class="sub">${esc(r.llm || (d.progress.find(p => p.stage === "agent") || {}).llm || "")}</span></div>
+    ${status === "running" ? `<div class="card" style="margin:14px 0 0;padding:10px 14px;border-color:var(--series)"><span class="pill live" style="margin-right:8px">Now</span>${esc(nowLine(d, tl))}</div>` : ""}
+    <div class="tiles">
+      <div class="tile"><div class="k">Detected after fault</div><div class="v">${mmss(detect)}</div></div>
+      <div class="tile"><div class="k">${d.finished ? "Page → verified fix" : "Since page"}</div><div class="v">${status === "resolved" || d.live ? mmss(mttr) : "–"}</div></div>
+      <div class="tile"><div class="k">Fix attempts</div><div class="v">${attempts || "–"}</div></div>
+      <div class="tile"><div class="k">Model calls</div><div class="v">${calls || "–"}</div></div>
+    </div>
+    <div class="card"><h2>Incident timeline <span class="r">time from fault deploy</span></h2>${stages(d, tl, status)}</div>
+    <div class="card"><h2>Production signals <span class="r" id="readout">hover a chart</span></h2>
+      <div class="charts">
+        <div class="chart" id="c-lat"></div><div class="chart" id="c-err"></div><div class="chart" id="c-mem"></div>
+      </div>
+      <div class="legend"><span><i style="border-color:var(--series)"></i>live value</span>
+        <span><i style="border-color:var(--muted);border-top-style:dashed"></i>baseline before the fault</span>
+        <span><i style="border-color:var(--bad)"></i>bad release deployed</span>
+        <span><i style="border-color:var(--warn)"></i>paged</span>
+        <span><i style="border-color:var(--good)"></i>NightShift fix deployed</span>
+        ${tl.rollback ? `<span><i style="border-color:var(--accent)"></i>rollback</span>` : ""}</div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h2>Agent investigation <span class="r">${d.agent.filter(a => a.event === "tool").length} tool calls</span></h2>
+        <div class="feed">${feed(d, tl)}</div></div>
+      <div>${proof(d, tl)}${grading(d)}</div>
+    </div>`;
+  drawCharts(d, tl);
+  const f = $(".feed");
+  if (f && !d.finished && atBottom) f.scrollTop = f.scrollHeight;
+}
+
+function nowLine(d, tl) {
+  const last = d.progress[d.progress.length - 1] || {};
+  const phase = (d.agent[d.agent.length - 1] || {}).phase;
+  if (!tl.fault) return "ShopLite is up and serving ~75 requests/s. The monitor is learning a baseline before the bad release ships.";
+  if (!tl.paged) return "Release 1.4.1 is live. The monitor is checking error rate, latency and memory against the baseline every 2 s.";
+  if (last.stage === "fix_deployed") return `Fix ${last.version} deployed. Watching ${last.watch}s of live traffic for the original error, new errors, crashes and alerts.`;
+  if (last.stage === "fix_ready" || last.stage === "red_green") return "Fix accepted by the agent. Running the repro test on the last good release, the broken release and the fix.";
+  if (last.stage === "live_failed") return "The live check rejected the fix. The failure went back to the agent as feedback.";
+  return { investigate: "Investigating: logs, metrics, deploys, commits and the database.",
+    repro: "Reproducing: writing a test that fails on the broken release and passes on the last good one.",
+    fix: "Fixing: smallest change, then the full test suite." }[phase] || "Paged. The agent is reading the triage packet.";
+}
+function stages(d, tl, status) {
+  const order = [["Bad release", tl.fault], ["Paged", tl.paged], ["Investigate", tl.investigate],
+    ["Reproduce", tl.repro], ["Fix", tl.fix], ["Verify live", tl.verify], [status === "escalated" ? "Escalated" : "Resolved", tl.resolved]];
+  let reached = -1;
+  order.forEach(([, t], i) => { if (t) reached = i; });
+  return `<div class="stages">${order.map(([n, t], i) => {
+    // a stage's time is when it started; while live, the latest one started is the one in progress
+    let cls = t ? "done" : "";
+    if (status === "running" && i === Math.max(reached, 0) && i < 6) cls = "cur";
+    if (i === reached + 1 && d.finished && status !== "resolved") cls = "fail";
+    return `<div class="stage ${cls}"><div class="n">${n}</div><div class="t">${t && tl.fault ? mmss(t - tl.fault) : (cls === "fail" ? "stopped" : "")}</div></div>`;
+  }).join("")}</div>`;
+}
+
+// ---------- agent feed ----------
+const KEY_TOOLS = new Set(["submit_diagnosis", "write_repro_test", "edit_file", "write_file", "revert_commit", "finish_fix"]);
+function argLine(a) {
+  const x = a.args || {};
+  switch (a.tool) {
+    case "read_file": return `${x.path}${x.start ? `:${x.start}-${x.end || ""}` : ""}`;
+    case "git_show": return x.sha;
+    case "git_log": return x.range || "";
+    case "grep": return `"${x.pattern}"${x.path ? " in " + x.path : ""}`;
+    case "search_logs": return Object.values(x).join(" · ");
+    case "query_db": return x.sql;
+    case "submit_diagnosis": return `culprit ${x.culprit_commit} · ${x.root_cause || ""}`;
+    case "write_repro_test": return "tests/test_incident.py";
+    case "edit_file": case "write_file": return x.path;
+    case "revert_commit": return x.sha;
+    case "finish_fix": return x.summary;
+    default: return Object.values(x).join(" ");
+  }
+}
+// the guardrails' answer to the agent, shown next to the tool call
+function verdict(a) {
+  const res = a.result || "";
+  let v = null;
+  if (a.tool === "write_repro_test") v = /Repro accepted/.test(res) ? ["good", "accepted"] : ["bad", "rejected"];
+  else if (a.tool === "finish_fix") v = /^Accepted/.test(res) ? ["good", "accepted"] : ["bad", "rejected"];
+  else if (a.tool === "run_tests") v = /^PASS/.test(res) ? ["good", "pass"] : ["bad", "fail"];
+  else if (a.tool === "submit_diagnosis" && /Phase: REPRODUCE/.test(res)) v = ["good", "accepted"];
+  return v ? `<span class="pill ${v[0]}" style="flex:none">${v[1]}</span>` : "";
+}
+function feed(d, tl) {
+  const t0 = tl.paged || (d.agent[0] || {}).t || 0;
+  let phase = null, html = "";
+  d.agent.forEach((a, i) => {
+    if (a.event === "phase") return;
+    // the call that moves the agent to the next phase is logged after the switch; show it in the phase it ended
+    const p = a.tool === "submit_diagnosis" ? "investigate"
+      : a.tool === "write_repro_test" && /Repro accepted/.test(a.result || "") ? "repro" : a.phase;
+    if (p !== phase) { phase = p; html += `<div class="phase">${{investigate: "1 · Investigate", repro: "2 · Reproduce", fix: "3 · Fix"}[p] || p}</div>`; }
+    const ts = `<span class="ts">+${mmss(a.t - t0)}</span>`;
+    if (a.event === "thought") { html += `<div class="step thought"><div class="row">${ts}<span class="ar" style="white-space:normal">${esc(a.text.slice(0, 400))}</span></div></div>`; return; }
+    if (a.event === "feedback") { html += `<div class="step feedback"><div class="row">${ts}<span class="tn">verifier → agent</span></div><div class="body"><pre>${esc(a.text.slice(0, 1500))}</pre></div></div>`; return; }
+    if (a.event !== "tool") return;
+    const x = a.args || {};
+    const input = x.content || x.new || x.sql || "";
+    const body = (input ? `<pre class="muted">${esc(x.old ? `- ${x.old}\n+ ${x.new}` : input)}</pre><hr style="border:0;border-top:1px solid var(--line)">` : "") + `<pre>${esc(a.result)}</pre>`;
+    html += `<div class="step tool ${KEY_TOOLS.has(a.tool) ? "key" : ""} ${state.open.has(i) ? "open" : ""}" data-i="${i}">
+      <div class="row">${ts}<span class="tn">${esc(a.tool)}</span>${verdict(a)}<span class="ar">${esc(argLine(a))}</span></div>
+      <div class="body">${body}</div></div>`;
+  });
+  if (!d.agent.length) html = `<div class="muted">${d.alerts.length ? "Agent is reading the triage packet…" : "Waiting for an alert. Traffic is running against the service."}</div>`;
+  return html;
+}
+document.addEventListener("click", e => {
+  const s = e.target.closest(".step.tool");
+  if (!s || e.target.closest(".body")) return;
+  const i = +s.dataset.i;
+  state.open.has(i) ? state.open.delete(i) : state.open.add(i);
+  s.classList.toggle("open");
+});
+
+// ---------- proof ----------
+function diagnosis(d) {
+  const r = d.result || {};
+  const dg = r.diagnosis || (d.agent.find(a => a.tool === "submit_diagnosis") || {}).args;
+  if (!dg) return "";
+  return `<div class="card"><h2>Diagnosis</h2><div class="kv">
+    <div class="k">Root cause</div><div>${esc(dg.root_cause)}</div>
+    <div class="k">Culprit commit</div><div><code>${esc(dg.culprit_commit)}</code></div>
+    <div class="k">Files</div><div><code>${esc([].concat(dg.files || []).join(", ").replace(/[\[\]']/g, ""))}</code></div>
+    <div class="k">Repro steps</div><div>${esc(dg.repro_steps)}</div>
+    ${dg.expected_error ? `<div class="k">Expected error</div><div>${esc(dg.expected_error)}</div>` : ""}
+  </div></div>`;
+}
+function rgBoxes(rg) {
+  // the test result is the colour (green = passes, red = fails); the ✓/✗ says whether that is what we wanted
+  const box = (k, passed, want, x) => {
+    if (passed == null) return `<div class="rgbox"><div class="k">${k}</div><div class="v">–</div></div>`;
+    return `<div class="rgbox ${passed ? "pass" : "fail"}"><div class="k">${k}</div>
+      <div class="v">${passed ? "PASSES" : "FAILS"} ${passed === want ? "✓" : "✗"}</div><div class="x">${x}</div></div>`;
+  };
+  return `<div class="rg">
+    ${box("Last good release", rg.good, true, "bug not there yet")}
+    ${box("Broken release", rg.red == null ? null : !rg.red, false, "bug reproduced")}
+    ${box("With the fix", rg.green, true, "bug gone")}
+  </div>${rg.same_error || rg.matches_production_error ? `<div class="muted" style="font-size:12.5px">On the broken release it fails with <code>${esc(rg.same_error || rg.matches_production_error)}</code>, the same exception production threw.</div>` : ""}`;
+}
+function diffHtml(t) {
+  return `<pre class="code diff">${esc(t || "").split("\n").map(l =>
+    l.startsWith("+++") || l.startsWith("---") || l.startsWith("diff ") || l.startsWith("index ") ? `<span class="fh">${l}</span>`
+    : l.startsWith("@@") ? `<span class="hh">${l}</span>` : l.startsWith("+") ? `<span class="add">${l}</span>`
+    : l.startsWith("-") ? `<span class="del">${l}</span>` : l).join("\n")}</pre>`;
+}
+function proof(d, tl) {
+  const r = d.result;
+  let att = [];
+  if (r && r.attempts) {
+    att = r.attempts.map(a => ({ n: a.attempt, summary: a.summary, rg: a.red_green, live: a.live, deploy: a.deploy, diff: a.diff, result: a.result }));
+  } else {
+    d.progress.filter(p => p.stage === "fix_ready").forEach(p => {
+      const rg = d.progress.find(q => q.stage === "red_green" && q.attempt === p.attempt);
+      const dep = d.progress.find(q => q.stage === "fix_deployed" && q.attempt === p.attempt);
+      const ver = d.progress.find(q => (q.stage === "verified" || q.stage === "live_failed") && q.attempt === p.attempt);
+      att.push({ n: p.attempt, summary: p.msg.replace(/^attempt \d+: fix ready: /, ""), rg: rg || {},
+        deploy: dep, watching: dep && !ver, result: ver ? (ver.stage === "verified" ? "verified" : "live check failed") : null, liveMsg: ver && ver.msg });
+    });
+  }
+  let html = diagnosis(d);
+  html += `<div class="card"><h2>Proof the fix works</h2>`;
+  if (!att.length) html += `<div class="muted">${d.agent.some(a => a.tool === "write_repro_test") ? "Repro test written; the agent is working on the fix." : "No fix yet. The repro test must pass on the last good release and fail on the broken one before the agent may fix anything."}</div>`;
+  att.forEach(a => {
+    const live = a.live;
+    const checks = [];
+    if (live) {
+      const c = live.client || {};
+      checks.push([!(live.alerts || []).length, (live.alerts || []).length ? `Alert on the new version: ${live.alerts.map(x => x.summary).join("; ")}` : "No alerts on the new version"]);
+      checks.push([!Object.keys(live.still_failing || {}).length, Object.keys(live.still_failing || {}).length ? `Original error still happening: ${Object.keys(live.still_failing).join(", ")}` : "Original error gone from production logs"]);
+      checks.push([!Object.keys(live.new_errors || {}).length, Object.keys(live.new_errors || {}).length ? `New errors: ${Object.keys(live.new_errors).join(", ")}` : "No new error signatures"]);
+      checks.push([!(live.crashes || []).length, "No crash or OOM kill"]);
+      checks.push([true, `${live.watched_s}s of live traffic: ${c.count} requests, error rate ${(100 * (c.error_rate || 0)).toFixed(1)}%, p95 ${c.p95_ms}ms`]);
+    }
+    html += `<div class="attempt">
+      <div style="display:flex;gap:8px;align-items:center"><b>Attempt ${a.n}</b>
+        ${a.result === "verified" ? pill("resolved") : a.result ? `<span class="pill bad">${esc(a.result)}</span>` : a.watching ? `<span class="pill live">Watching live traffic</span>` : ""}
+        ${a.deploy ? `<span class="muted" style="font-size:12px">v${esc(a.deploy.version)} · ${esc(a.deploy.sha)}${a.deploy.branch ? " · " + esc(a.deploy.branch) : ""}</span>` : ""}</div>
+      <div style="margin:6px 0">${esc(a.summary)}</div>
+      <div class="muted" style="font-size:12.5px">Repro test <code>tests/test_incident.py</code>, run against three versions:</div>
+      ${rgBoxes(a.rg || {})}
+      ${live ? `<ul class="checks">${checks.map(([ok, t]) => `<li class="${ok ? "ok" : "no"}"><span class="ic">${ok ? "✓" : "✗"}</span>${esc(t)}</li>`).join("")}</ul>`
+        : a.liveMsg ? `<div class="${a.result === "verified" ? "" : "err"}" style="font-size:13px">${esc(a.liveMsg.trim())}</div>` : ""}
+      ${a.diff ? `<details ${a.result === "verified" ? "open" : ""}><summary>The fix (diff)</summary>${diffHtml(a.diff)}</details>` : ""}
+    </div>`;
+  });
+  html += escalation(d, tl);
+  if (d.repro_test) html += `<details><summary>Repro test the agent wrote</summary><pre class="code">${esc(d.repro_test)}</pre></details>`;
+  html += `<div class="links" style="margin-top:8px">${d.agent.length || d.finished ? `<a href="/api/runs/${encodeURIComponent(d.id)}/packet" target="_blank">Triage packet</a>` : ""}${d.finished ? `<a href="/api/runs/${encodeURIComponent(d.id)}/report" target="_blank">Incident report</a>` : ""}</div>`;
+  return html + `</div>`;
+}
+function escalation(d, tl) {
+  const r = d.result || {};
+  const rb = r.rollback || d.progress.find(p => p.stage === "rolled_back");
+  const rolling = d.progress.some(p => p.stage === "rolling_back");
+  if (!r.escalated && !rolling) return "";
+  let body;
+  if (rb && rb.error) body = `<div class="err">Rollback failed: ${esc(rb.error)}. Production may still be running a failed fix.</div>`;
+  else if (rb) body = `<ul class="checks">
+      <li class="ok"><span class="ic">↺</span><span>Rolled back its own fixes: deployed ${esc(rb.version)} (<code>${esc(rb.sha)}</code>), back to the release that was live when it was paged</span></li>
+      <li class="${rb.error_rate_after <= rb.error_rate_before ? "ok" : "no"}"><span class="ic">${rb.error_rate_after <= rb.error_rate_before ? "✓" : "✗"}</span>Error rate ${(100 * rb.error_rate_before).toFixed(0)}% before the rollback, ${(100 * rb.error_rate_after).toFixed(0)}% after</li></ul>`;
+  else if (rolling) body = `<div class="muted">Rolling back its own fixes…</div>`;
+  else body = `<div class="muted">No fix was deployed, so production was not touched.</div>`;
+  return `<div class="attempt"><div style="display:flex;gap:8px;align-items:center"><b>Escalated to a human</b><span class="pill warn">needs a person</span></div>
+    <div style="margin:6px 0">NightShift could not verify a fix, so it stopped instead of guessing. It never leaves production worse than it found it, and hands over the diagnosis, the repro test and why each attempt failed.</div>${body}</div>`;
+}
+function grading(d) {
+  const r = d.result, t = d.truth;
+  if (!r || !t) return "";
+  const diff = (r.attempts || []).map(a => a.diff || "").join("\n");
+  const touched = [...new Set([...diff.matchAll(/^diff --git a\/(\S+)/gm)].map(m => m[1]))].filter(f => !f.startsWith("tests/") && f !== "VERSION");
+  const extra = touched.filter(f => !t.files.includes(f) && !f.startsWith("migrations") && !f.includes("migrations.py"));
+  return `<div class="card"><h2>Graded against hidden ground truth</h2>
+    <ul class="checks">
+      <li class="${r.culprit_correct ? "ok" : "no"}"><span class="ic">${r.culprit_correct ? "✓" : "✗"}</span>Culprit commit: agent said <code>${esc(((r.diagnosis || {}).culprit_commit || "–").slice(0, 7))}</code>, truth <code>${esc(t.culprit_sha)}</code></li>
+      <li class="${extra.length ? "no" : "ok"}"><span class="ic">${extra.length ? "✗" : "✓"}</span>Fix touched ${touched.length ? touched.map(f => `<code>${esc(f)}</code>`).join(", ") : "no app files"}${extra.length ? " (outside the incident)" : ", all inside the incident"}</li>
+    </ul>
+    <div class="kv" style="margin-top:6px"><div class="k">True root cause</div><div>${esc(t.root_cause)}</div>
+      <div class="k">Accepted fixes</div><div>${esc((t.accepted_fixes || []).join(" · "))}</div></div>
+    <div class="muted" style="font-size:12px;margin-top:8px">The agent never sees this; it is shown only after the incident closes.</div></div>`;
+}
+
+// ---------- charts ----------
+function drawCharts(d, tl) {
+  const pts = d.metrics.filter(p => !p.down || true);
+  if (!pts.length) { ["#c-lat", "#c-err", "#c-mem"].forEach(s => $(s).innerHTML = `<div class="muted">Waiting for metrics…</div>`); return; }
+  const x0 = pts[0].ts, x1 = Math.max(pts[pts.length - 1].ts, x0 + 30);
+  const pre = tl.fault ? pts.filter(p => p.ts < tl.fault && p.ts > x0 + 8) : [];
+  const med = arr => { const a = arr.filter(v => v != null).sort((a, b) => a - b); return a.length ? a[Math.floor(a.length / 2)] : null; };
+  const marks = [];
+  if (tl.fault) marks.push([tl.fault, "var(--bad)"]);
+  if (tl.paged) marks.push([tl.paged, "var(--warn)"]);
+  tl.fixDeploys.forEach(e => marks.push([e.ts, "var(--good)"]));
+  if (tl.rollback) marks.push([tl.rollback.ts, "var(--accent)"]);
+  const specs = [
+    ["#c-lat", "Slowest route p95", p => p.slow_p95, v => `${Math.round(v)} ms`, med(pre.map(p => p.slow_p95))],
+    ["#c-err", "Error rate", p => p.err == null ? null : p.err * 100, v => `${v.toFixed(1)}%`, med(pre.map(p => p.err == null ? null : p.err * 100))],
+    ["#c-mem", "Service memory (RSS)", p => p.rss, v => `${Math.round(v)} MB`, med(pre.map(p => p.rss))],
+  ];
+  specs.forEach(([sel, name, get, fmt, base]) => chart($(sel), pts, get, fmt, name, base, x0, x1, marks, tl.fault));
+}
+function chart(el, pts, get, fmt, name, base, x0, x1, marks, tFault) {
+  const W = Math.max(240, el.clientWidth || 400), H = 150, L = 44, R = 8, T = 8, B = 20;
+  const vals = pts.map(get).filter(v => v != null);
+  let ymax = Math.max(1, ...vals, base || 0) * 1.1;
+  const nice = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+  const step = nice.find(s => ymax / s <= 4) || 10000; ymax = Math.ceil(ymax / step) * step;
+  const X = t => L + (t - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - v / ymax) * (H - T - B);
+  let path = "", gap = true;
+  pts.forEach(p => { const v = get(p); if (v == null || p.down) { gap = true; return; } path += `${gap ? "M" : "L"}${X(p.ts).toFixed(1)},${Y(v).toFixed(1)}`; gap = false; });
+  const downs = pts.filter(p => p.down).map(p => `<rect x="${X(p.ts) - 2}" y="${T}" width="4" height="${H - T - B}" fill="var(--bad)" opacity=".12"/>`).join("");
+  let grid = "";
+  for (let v = 0; v <= ymax + 1e-9; v += step) grid += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${fmt(v).replace(" ", "")}</text>`;
+  let xt = "";
+  const ref = tFault || x0, span = x1 - x0, xs = span > 400 ? 120 : span > 200 ? 60 : 30;
+  for (let s = Math.ceil((x0 - ref) / xs) * xs; ref + s <= x1; s += xs) xt += `<text x="${X(ref + s)}" y="${H - 4}" text-anchor="middle" font-size="10" fill="var(--muted)">${mmss(s)}</text>`;
+  const mk = marks.map(([t, c]) => `<line x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${H - B}" stroke="${c}" stroke-width="1.5"/>`).join("");
+  const bl = base != null ? `<line x1="${L}" x2="${W - R}" y1="${Y(base)}" y2="${Y(base)}" stroke="var(--muted)" stroke-dasharray="4 3"/>` : "";
+  const last = [...pts].reverse().find(p => get(p) != null);
+  el.innerHTML = `<div class="ct"><span>${name}</span><b data-v>${last ? fmt(get(last)) : "–"}</b></div>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${name} over time">
+      ${grid}${downs}${bl}${mk}<path d="${path}" fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      ${xt}<line class="xh" y1="${T}" y2="${H - B}" stroke="var(--text-2)" stroke-width="1" opacity="0"/>
+      <circle class="dot" r="4" fill="var(--series)" stroke="var(--surface)" stroke-width="2" opacity="0"/>
+      <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" class="hit"/>
+    </svg>`;
+  const svg = el.querySelector("svg");
+  el._hover = ts => {
+    const xh = svg.querySelector(".xh"), dot = svg.querySelector(".dot"), out = el.querySelector("[data-v]");
+    if (ts == null) { xh.setAttribute("opacity", 0); dot.setAttribute("opacity", 0); out.textContent = last ? fmt(get(last)) : "–"; return; }
+    let best = pts[0];
+    pts.forEach(p => { if (Math.abs(p.ts - ts) < Math.abs(best.ts - ts)) best = p; });
+    const v = get(best);
+    xh.setAttribute("x1", X(best.ts)); xh.setAttribute("x2", X(best.ts)); xh.setAttribute("opacity", .5);
+    if (v != null && !best.down) { dot.setAttribute("cx", X(best.ts)); dot.setAttribute("cy", Y(v)); dot.setAttribute("opacity", 1); out.textContent = fmt(v); }
+    else { dot.setAttribute("opacity", 0); out.textContent = best.down ? "down" : "–"; }
+    return best;
+  };
+  svg.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W;
+    const ts = x0 + (x - L) / (W - L - R) * (x1 - x0);
+    let best;
+    document.querySelectorAll(".chart").forEach(c => { const b = c._hover && c._hover(ts); best = best || b; });
+    if (best) $("#readout").textContent = `${mmss(best.ts - ref)} from fault · ${best.rps ?? "–"} req/s` + (best.slow_route ? ` · slowest: ${best.slow_route}` : "") + (best.pool != null ? ` · pool in use ${best.pool}` : "");
+  });
+  svg.addEventListener("mouseleave", () => { document.querySelectorAll(".chart").forEach(c => c._hover && c._hover(null)); $("#readout").textContent = "hover a chart"; });
+}
+
+let rz;
+window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => state.data && drawCharts(state.data, timeline(state.data)), 150); });
+(async () => {
+  await Promise.all([loadRuns(), loadScenarios(), refreshActive()]);
+  const want = location.hash.slice(1);
+  const first = state.runs.find(r => r.id === want) || state.runs.find(r => r.status === "running") || state.runs.find(r => r.status === "resolved");
+  if (first) select(first.id);
+  setInterval(() => { loadRuns(); refreshActive(); }, 5000);
+})();
+</script>
+</body>
+</html>

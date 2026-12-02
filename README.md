@@ -33,7 +33,13 @@ One more main-set trial (F03, trial 2) did not finish because the free model's d
 counted as unfinished, not as resolved.
 
 Raw data: [main](results/2026-11-29_flash-lite.md) · [repeats](results/2026-11-29_flash-lite_repeats.md) ·
-[held-out](results/2026-11-29_flash-lite_heldout.md) · CSVs alongside.
+[held-out](results/2026-11-29_flash-lite_heldout.md) · [re-check after adding the dashboard and rollback, 2 Dec: 8/8](results/2026-12-02_flash-lite_recheck.md) · CSVs alongside.
+
+**When it fails.** In an extra H04 run outside the eval (2 Dec), the stronger model hit rate limits and fell
+back to Flash-Lite. Attempt 1 reverted the code, and the live check caught it: the production column was
+already renamed, so 40% of requests still failed. Attempt 2 rewrote the old migration in place, and the
+service went down under load, which the live check also caught. Then the agent ran out of steps. That run
+is why NightShift now rolls back its own fixes and escalates when it can't verify one.
 
 **Caveats.** We wrote all the scenarios ourselves, and the service is a realistic but small app. The
 numbers show the method works end to end with proof attached; they are not a benchmark of real-world
@@ -57,6 +63,7 @@ fault deployed ──▶ monitor alerts (13–27 s) ──▶ triage packet (no 
                    no crash/OOM; failure goes back to the agent as feedback
         ▼
   REPORT       timeline, root cause, repro steps, diff, test output, live check
+               (3 failed attempts → roll back its own fixes, escalate to a human)
 ```
 
 Example: in F05 (memory leak) the first fix bounded the cache. Every test passed, but the live check saw
@@ -76,6 +83,7 @@ dropped index stays dropped; the agent wrote a new migration instead.
 | `nightshift/agent.py`, `tools.py` | The phased agent and its scoped tools |
 | `nightshift/verify.py` | Good→red→green checks, deploy, live regression watch |
 | `nightshift/eval.py` | Runs every scenario and writes the scorecard |
+| `nightshift/dashboard.py`, `static/` | Live incident dashboard and replay of past runs |
 | `nightshift/llm.py` | Any OpenAI-compatible model: Gemini, Groq, OpenRouter, Ollama (local), Anthropic |
 
 ## Run it
@@ -90,7 +98,23 @@ python -m nightshift.oncall F04             # full incident: page -> fix -> veri
 python -m nightshift.eval                   # main scenarios -> results/
 python -m nightshift.eval --set heldout     # held-out scenarios
 python -m nightshift.oncall F02 --llm scripted   # pipeline test with a replayed plan, no key needed
+
+python -m nightshift.dashboard              # http://127.0.0.1:8200
 ```
+
+### Dashboard
+
+`python -m nightshift.dashboard` opens a live view of every incident. Pick a scenario, press
+**Break it & page NightShift**, and watch:
+
+- production signals (slowest route p95, error rate, memory) against the pre-fault baseline, with the
+  bad release, the page and each fix deploy marked
+- the agent's tool calls as they happen, grouped by phase, with the guardrails' verdicts
+  (a repro test that also fails on the last good release is *rejected*)
+- the proof: the repro test on the last good release, the broken release and the fix, then the live check
+- after the incident closes, the grade against the hidden ground truth
+
+It reads only the files each run writes, so past runs (including every eval run) replay the same way.
 
 Each run lands in `runs/<time>-<scenario>/` with the repo, logs, `incident_report.md` and `result.json`.
 
@@ -99,4 +123,7 @@ Each run lands in `runs/<time>-<scenario>/` with the repo, logs, `incident_repor
 - The agent can only touch the service repo; it never sees `faults/` or the ground truth.
 - Existing tests are read-only, so it can't "fix" a bug by weakening a test.
 - Every fix ships on its own branch and is tagged; nothing deploys until the tests pass.
+- If it runs out of attempts, it **rolls back its own fixes** to the release that was live when it was
+  paged, so production is never left worse than it found it, and escalates to a human with the report
+  (diagnosis, repro test, why each attempt failed).
 - The scorecard uses ground truth the agent never sees: culprit commit, files in scope.
