@@ -493,7 +493,199 @@ def record(args):
             raise SystemExit("frames were lost; record again (--tour-only if only raw2 is short)")
 
 
-def edit():
+SITE_URL = "https://nightshift-five-roan.vercel.app"
+SITE_FEATURED = "20261204-131847-F04"
+SITE_NARRATION = {
+    "s-open": "Everything in this video is on a public website you can open yourself, with nothing to install. "
+              "Each entry on the left is a real incident: a fault injected into a live service, and handled by "
+              "NightShift on a free Gemini model. Every evaluation run behind our numbers is here.",
+    "s-hero": "Let's open the featured run: a connection leak that exhausts the database pool. It was resolved and "
+              "verified in live traffic, but it took two attempts, and the reason is the best part.",
+    "s-timeline": "The timeline shows the whole incident. The bad release, the page twenty-two seconds later, then "
+                  "investigate, reproduce, fix, verify, and resolved. On the charts, red marks the bad release, "
+                  "orange the page, and green each fix going live.",
+    "s-feed": "This is every step the agent took, and how the guardrails answered. It read the logs and the git "
+              "history, named the culprit commit, and wrote a test that reproduces the leak.",
+    "s-att1": "Now the proof. The first fix passed its test on all three versions, and the full suite. But in live "
+              "traffic, latency stayed high. So the live check rejected it, and sent the failure back to the agent.",
+    "s-att2": "The second fix went through exactly the same proof: the repro test, then forty-five seconds of live "
+              "traffic. This time it verified: no alert, the original error gone, and nothing new.",
+    "s-grade": "Then the run is graded against hidden ground truth the agent never sees: the right culprit commit, "
+               "and a fix that stayed inside the incident.",
+    "s-f05": "Here's another one. In this memory leak, the first fix also passed every test, but memory kept "
+             "climbing in production. The live check caught it, and the second fix verified clean.",
+    "s-f02": "And when NightShift can't fix something, it doesn't guess. In this forced failure, it rolls back its "
+             "own fix, so production is never left worse than it found it, and hands the incident to a human with "
+             "all the evidence.",
+    "s-heldout": "Further down are the held-out scenarios, written after the agent was frozen: bug types it had "
+                 "never seen. This one is a half-finished column rename that can't be fixed by reverting code. Each "
+                 "run opens the same way, with its full report.",
+    "s-outro": "Across eight scenarios and repeat trials, NightShift resolved and verified eighteen out of eighteen "
+               "incidents, and six out of six held-out ones. The right culprit every time, every fix in scope, about "
+               "two minutes from page to verified fix, on a free model. Try it yourself at the link on screen; the "
+               "code and the live mode are on GitHub.",
+}
+
+URL_CHIP_JS = """([u]) => { if (document.getElementById('ns-url')) return;
+  const c = document.createElement('div'); c.id = 'ns-url'; c.textContent = '🔗 ' + u;
+  c.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:9998;padding:6px 14px;'
+    + 'border-radius:99px;background:rgba(98,80,214,.18);border:1px solid rgba(157,147,240,.5);color:#e9e6ff;'
+    + 'font:600 14px system-ui,Segoe UI,sans-serif;';
+  document.body.appendChild(c); }"""
+
+
+def record_site(args):
+    """A narrated tour of the hosted demo site (recorded runs, no live incident)."""
+    from playwright.sync_api import sync_playwright
+    OUT.mkdir(parents=True, exist_ok=True)
+    lines = {**{k: NARRATION[k] for k in ("intro",)}, **SITE_NARRATION}
+    for k, v in lines.items():
+        synth(k, v)
+    url = args.site_url.rstrip("/")
+    host = url.split("://", 1)[-1]
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="msedge", headless=not args.show)
+        except Exception:
+            browser = p.chromium.launch(headless=not args.show)
+        ctx = browser.new_context(viewport={"width": W, "height": H}, color_scheme="dark",
+                                  record_video_dir=str(OUT / "_tmp"), record_video_size={"width": W, "height": H},
+                                  device_scale_factor=1)
+        page = ctx.new_page()
+        voice = {}
+        rec = Recorder(page, url, voice)
+        page.goto(url + "/#" + SITE_FEATURED)
+        page.wait_for_selector("#v-hero")
+        rec.overlay()
+
+        def say(key, cap=None, sub=None):
+            rec.say(key, cap, sub, line=lines[key])
+
+        def open_run(rid):
+            item = page.locator(f'.runitem[data-id="{rid}"]')
+            item.scroll_into_view_if_needed()
+            rec.wait(.6)
+            item.click()
+            page.wait_for_function("([id]) => state.data && state.data.id === id", arg=[rid])
+            rec.wait(.8)
+            rec.scroll_top()
+
+        def main_by(px):
+            page.evaluate("([y]) => document.querySelector('main').scrollBy({top: y, behavior: 'smooth'})", [px])
+
+        # ---- intro card, with the address
+        rec.card("<h1><span>NightShift</span></h1><p>The AI on-call engineer.</p>"
+                 "<p style='font-size:20px'>It takes the 3 AM page, finds the bad commit, <b>proves the bug with a "
+                 "failing test</b>, ships the smallest fix, and <b>proves the fix in live traffic</b>.</p>"
+                 f"<p style='font-size:26px;margin-top:30px'>Try it: <b style='color:#9d93f0'>{host}</b></p>")
+        say("intro")
+        rec.hold()
+        rec.card(None)
+        page.evaluate(URL_CHIP_JS, [host])
+        rec.wait(.8)
+
+        # ---- the site
+        say("s-open", "Every incident here is real: a fault injected into a live service, handled by NightShift.",
+            "Every eval run behind the README numbers is on this site. Nothing to install.")
+        page.locator(".about").hover()
+        rec.wait(3)
+        page.evaluate("() => document.querySelector('#side').scrollBy({top: 500, behavior: 'smooth'})")
+        rec.wait(3)
+        page.evaluate("() => document.querySelector('#side').scrollTo({top: 0, behavior: 'smooth'})")
+        rec.hold()
+
+        open_run(SITE_FEATURED)
+        say("s-hero", "★ Featured: a connection leak that exhausts the DB pool.",
+            "Resolved and verified in live traffic, in two attempts.")
+        rec.hold(.5)
+        say("s-timeline", "Bad release → paged → investigate → reproduce → fix → verify → resolved.",
+            "Red: the bad release · orange: the page · green: each fix going live.")
+        rec.scroll_to(".track", "center")
+        rec.wait(4)
+        rec.scroll_to(".charts", "center")
+        rec.wait(1)
+        for f in (.15, .35, .55, .75, .9):
+            rec.hover_chart(f)
+            rec.wait(1.1)
+        rec.hold()
+        page.mouse.move(10, 10)
+
+        say("s-feed", "Every step the agent took, and how the guardrails answered.",
+            "Logs, git history, the culprit commit, then a test that reproduces the bug.")
+        rec.scroll_to("#v-feed", "center")
+        page.evaluate("() => { const f = document.querySelector('#v-feed'); f.scrollTop = 0; }")
+        rec.wait(3)
+        step = page.locator(".step.tool:has-text('submit_diagnosis')").first
+        if step.count():
+            step.click()
+            rec.wait(4)
+            step.click()
+        page.evaluate("() => { const f = document.querySelector('#v-feed'); f.scrollTo({top: f.scrollHeight, behavior: 'smooth'}); }")
+        rec.hold()
+
+        say("s-att1", "Attempt 1 passed every test, and was still rejected in live traffic.",
+            "Latency stayed high, so the failure went back to the agent as feedback.")
+        rec.scroll_to("#v-proof .attempt", "start")
+        rec.wait(5)
+        main_by(300)
+        rec.hold()
+        say("s-att2", "Attempt 2: same proof, then 45 s of live traffic. Verified.",
+            "No alert, the original error gone, no new error signature, no crash.")
+        page.evaluate("() => { const a = document.querySelectorAll('#v-proof .attempt')[1];"
+                      " if (a) a.scrollIntoView({behavior: 'smooth', block: 'start'}); }")
+        rec.wait(5)
+        main_by(300)
+        rec.hold()
+        say("s-grade", "Graded against hidden ground truth the agent never sees.",
+            "The right culprit commit, and a fix that stayed inside the incident.")
+        rec.scroll_to("#v-grade", "center")
+        rec.hold(.5)
+
+        for key, rid, cap, sub in [
+            ("s-f05", args.rejected_run, "F05 · memory leak: the first fix passed every test,",
+             "but memory kept climbing in production. Rejected live; the second fix verified."),
+            ("s-f02", args.escalated_run, "F02 · forced failure: NightShift rolls back its own fix and escalates.",
+             "Production is never left worse than it was found."),
+            ("s-heldout", args.heldout_run, "Held-out set: scenarios written after the agent was frozen.",
+             "H04: a half-finished column rename that a revert can't fix."),
+        ]:
+            open_run(rid)
+            say(key, cap, sub)
+            rec.wait(1)
+            rec.scroll_to(".charts", "center")
+            rec.wait(4)
+            rec.scroll_to("#v-proof", "start")
+            rec.wait(4)
+            main_by(380)
+            rec.hold(.5)
+
+        rec.caption(None)
+        rec.card("<h1><span>NightShift</span> results</h1>"
+                 "<div class='grid'><div><b>18 / 18</b><span>main set resolved<br>and verified live</span></div>"
+                 "<div><b>6 / 6</b><span>held-out set, written after<br>the agent was frozen</span></div>"
+                 "<div><b>~2 min</b><span>median from page<br>to verified fix</span></div></div>"
+                 "<p>Correct culprit commit every time · every fix in scope · on a free model</p>"
+                 f"<p style='font-size:26px'>Try it: <b style='color:#9d93f0'>{host}</b></p>"
+                 "<p style='font-size:18px'>github.com/vinuah-dev/nightshift</p>")
+        say("s-outro")
+        rec.hold(2.5)
+        end, video = rec.t(), page.video
+        ctx.close()
+        browser.close()
+        raw = OUT / "raw-site.webm"
+        if raw.exists():
+            raw.unlink()
+        Path(video.path()).rename(raw)
+        got = duration(raw)
+        if got < end - 5:
+            raise SystemExit(f"frames were lost ({got:.0f} s of {end:.0f} s); record again")
+        part = {"raw": str(raw), "marks": rec.marks, "end": min(end, got), "short": False}
+        (OUT / "segments.json").write_text(json.dumps({"parts": [part], "voice": voice, "run": SITE_FEATURED},
+                                                      indent=2))
+        print("recorded", raw)
+
+
+def edit(name="nightshift-demo.mp4"):
     seg = json.loads((OUT / "segments.json").read_text())
     voice, parts = seg["voice"], seg["parts"]
     # each piece runs from one mark to the next; a narrated piece lasts at least as long as its line
@@ -540,7 +732,7 @@ def edit():
         fc.append(f"[{first_audio + j}:a]adelay={ms}:all=1[a{j}]")
     fc.append(f"{''.join(f'[a{j}]' for j in range(len(audio)))}amix=inputs={len(audio)}:normalize=0:"
               f"dropout_transition=0,apad[aout]")
-    out = OUT / "nightshift-demo.mp4"
+    out = OUT / name
     cmd = [_ff(), "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[out]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-shortest",
            "-movflags", "+faststart", str(out)]
@@ -561,7 +753,15 @@ def main():
     ap.add_argument("--show", action="store_true", help="show the browser window while recording")
     ap.add_argument("--edit-only", action="store_true")
     ap.add_argument("--tour-only", action="store_true", help="re-record part 2 (outcome tour, outro) only")
+    ap.add_argument("--site", action="store_true", help="narrated tour of the hosted demo site instead")
+    ap.add_argument("--site-url", default=SITE_URL)
+    ap.add_argument("--heldout-run", default="20261129-060719-H04")
     args = ap.parse_args()
+    if args.site:
+        if not args.edit_only:
+            record_site(args)
+        edit("nightshift-site-demo.mp4")
+        return
     if not args.edit_only:
         record(args)
     edit()
