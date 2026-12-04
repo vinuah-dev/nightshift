@@ -1,0 +1,118 @@
+# Incident report: F03
+
+**Status:** resolved · **time to resolve:** 125.3s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:26:40 UTC | Release 1.4.1 deployed |
+| 06:27:00 UTC | Paged |
+| 06:27:26 UTC | Root cause identified |
+| 06:27:42 UTC | Reproduced with a failing test |
+| 06:28:20 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 807bb61 renamed DB_PATH to SHOPLITE_DB_PATH in app/config.py, breaking production configuration and scripts expecting DB_PATH.
+
+- **Culprit commit:** `807bb61` (matches ground truth)
+- **Files:** app/config.py
+
+## How to reproduce
+
+Start the application with DB_PATH environment variable set instead of SHOPLITE_DB_PATH.
+
+Expected error: `sqlite3.OperationalError: unable to open database file`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import os
+import importlib
+from fastapi.testclient import TestClient
+import app.config
+
+def test_db_path_env_var(monkeypatch):
+    monkeypatch.delenv("SHOPLITE_DB_PATH", raising=False)
+    monkeypatch.setenv("DB_PATH", "custom/path/test.db")
+    importlib.reload(app.config)
+    assert app.config.DB_PATH == "custom/path/test.db"
+```
+
+## Fix attempt 1: verified
+
+Fix database path configuration by falling back to DB_PATH environment variable if SHOPLITE_DB_PATH is not set, ensuring backward compatibility with production environments and scripts.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/config.py b/app/config.py
+index 1700698..26c58b0 100644
+--- a/app/config.py
++++ b/app/config.py
+@@ -1,7 +1,7 @@
+ """Runtime configuration, read from environment variables."""
+ import os
+ 
+-DB_PATH = os.environ.get("SHOPLITE_DB_PATH", "data/shop.db")
++DB_PATH = os.environ.get("SHOPLITE_DB_PATH") or os.environ.get("DB_PATH", "data/shop.db")
+ LOG_PATH = os.environ.get("LOG_PATH", "logs/app.log")
+ FLAGS_PATH = os.environ.get("FLAGS_PATH", "config/flags.json")
+ POOL_SIZE = int(os.environ.get("POOL_SIZE", "8"))
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..87a1744
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,10 @@
++import os
++import importlib
++from fastapi.testclient import TestClient
++import app.config
++
++def test_db_path_env_var(monkeypatch):
++    monkeypatch.delenv("SHOPLITE_DB_PATH", raising=False)
++    monkeypatch.setenv("DB_PATH", "custom/path/test.db")
++    importlib.reload(app.config)
++    assert app.config.DB_PATH == "custom/path/test.db"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+____________________________ test_db_path_env_var _____________________________
+tests\test_incident.py:10: in test_db_path_env_var
+    assert app.config.DB_PATH == "custom/path/test.db"
+E   AssertionError: assert 'data/shop.db' == 'custom/path/test.db'
+E     
+E     - custom/path/test.db
+E     + data/shop.db
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_db_path_env_var - AssertionError: assert ...
+1 failed in 0.74s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 77.2 rps, 0.0% errors, p95 45.2ms
+
+## Cost
+
+12 model calls, 60088 prompt + 580 completion tokens, 12 agent steps.

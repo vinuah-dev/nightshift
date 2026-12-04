@@ -1,0 +1,29 @@
+# Incident report: F01
+
+**Status:** llm_error · **agent:** gemini:gemini-4-hydrogen
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:00:13 UTC | Release 1.4.1 deployed |
+| 20:00:28 UTC | Paged |
+| 20:02:41 UTC | Root cause identified |
+| - | Reproduced with a failing test |
+
+## Root cause
+
+Commit 173fcec removed the `if coupon:` check in `app/pricing.py:price_order`, causing `coupon.strip()` to raise `AttributeError` when `coupon` is `None`.
+
+- **Culprit commit:** `173fcec` (matches ground truth)
+- **Files:** app/pricing.py
+
+## How to reproduce
+
+POST /orders without a coupon (coupon=None) calls pricing.price_order(..., coupon=None, ...) which executes coupon.strip().upper()
+
+Expected error: `AttributeError: 'NoneType' object has no attribute 'strip'`
+
+## Cost
+
+2 model calls, 4476 prompt + 178 completion tokens, 3 agent steps.

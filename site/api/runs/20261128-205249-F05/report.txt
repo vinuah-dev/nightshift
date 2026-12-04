@@ -1,0 +1,240 @@
+# Incident report: F05
+
+**Status:** resolved · **time to resolve:** 220.5s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:53:19 UTC | Release 1.4.1 deployed |
+| 20:53:33 UTC | Paged |
+| 20:53:48 UTC | Root cause identified |
+| 20:54:17 UTC | Reproduced with a failing test |
+| 20:54:45 UTC | Fix attempt 1 deployed (1.4.2): live check failed |
+| 20:56:29 UTC | Fix attempt 2 deployed (1.4.3): verified |
+
+## Root cause
+
+An unbounded in-process dictionary (_thumb_cache) stores rendered thumbnails keyed by str(request.url) without any eviction policy or size limit, leading to a memory leak.
+
+- **Culprit commit:** `cf76aba` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+Make multiple requests to GET /products/{pid} with different query parameters or URLs, observing that _thumb_cache grows without bound and memory increases.
+
+Expected error: `Memory growth due to unbounded in-process cache (_thumb_cache) caching request URLs indefinitely`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import app.main
+
+def test_thumb_cache_unbound_growth(client):
+    if hasattr(app.main, "_thumb_cache"):
+        app.main._thumb_cache.clear()
+        for i in range(100):
+            client.get(f"/products/1?query={i}")
+        assert len(app.main._thumb_cache) <= 1
+```
+
+## Fix attempt 1: live check failed
+
+Fixed memory leak caused by unbounded in-process thumbnail cache keyed by request URL. Changed cache key to product ID (pid) so that thumbnails are cached per product instead of per unique request URL.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 40dbac2..0a489a4 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -133,7 +133,7 @@ def get_product(pid: int, request: Request):
+         product = dict(row)
+     if random.random() < 0.02:
+         log.warning("thumbnail cdn slow", extra={"product_id": pid, "cdn_ms": random.randint(800, 1500)})
+-    key = str(request.url)
++    key = pid
+     if key not in _thumb_cache:
+         _thumb_cache[key] = render_thumbnails(pid)
+     product["thumbnails"] = thumbnail_urls(pid)
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..43fd5fb
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,8 @@
++import app.main
++
++def test_thumb_cache_unbound_growth(client):
++    if hasattr(app.main, "_thumb_cache"):
++        app.main._thumb_cache.clear()
++        for i in range(100):
++            client.get(f"/products/1?query={i}")
++        assert len(app.main._thumb_cache) <= 1
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_thumb_cache_unbound_growth - AssertionErr...
+1 failed in 1.31s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: MemoryGrowth
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 74.0 rps, 0.0% errors, p95 48.6ms
+
+## Fix attempt 2: verified
+
+Removed the problematic in-process thumbnail cache (_thumb_cache) and render_thumbnails helper entirely. The cached bytearray buffers were consuming massive memory (over 200MB) without providing any benefit, causing the memory growth alert.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 9df886c..428b770 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.2
++1.4.3
+diff --git a/app/main.py b/app/main.py
+index 0a489a4..81cdb36 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -78,13 +78,8 @@ def thumbnail_urls(pid):
+     return {s: f"https://cdn.shoplite.example/p/{pid}/{s}.webp" for s in ("sm", "md", "lg")}
+ 
+ 
+-_thumb_cache = {}
+ 
+ 
+-def render_thumbnails(pid):
+-    """Pre-render image buffers so hot products skip the CDN."""
+-    return {s: bytearray(b"\x80" * (n * n * 3)) for s, n in (("sm", 96), ("md", 320), ("lg", 480))}
+-
+ 
+ def _fmt_date(raw):
+     return datetime.fromisoformat(raw).strftime("%d %b %Y, %H:%M")
+@@ -125,7 +120,7 @@ def list_products(limit: int = 20, offset: int = 0):
+ 
+ 
+ @app.get("/products/{pid}")
+-def get_product(pid: int, request: Request):
++def get_product(pid: int):
+     with db.connection() as c:
+         row = c.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+         if row is None:
+@@ -133,9 +128,6 @@ def get_product(pid: int, request: Request):
+         product = dict(row)
+     if random.random() < 0.02:
+         log.warning("thumbnail cdn slow", extra={"product_id": pid, "cdn_ms": random.randint(800, 1500)})
+-    key = pid
+-    if key not in _thumb_cache:
+-        _thumb_cache[key] = render_thumbnails(pid)
+     product["thumbnails"] = thumbnail_urls(pid)
+     return product
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+NFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+WARNING  shoplite.api:main.py:135 thumbnail cdn slow
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_thumb_cache_unbound_growth - AssertionErr...
+1 failed in 1.38s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 74.0 rps, 0.0% errors, p95 43.8ms
+
+## Cost
+
+24 model calls, 217430 prompt + 1503 completion tokens, 24 agent steps.

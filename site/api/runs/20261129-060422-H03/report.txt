@@ -1,0 +1,107 @@
+# Incident report: H03
+
+**Status:** resolved · **time to resolve:** 127.2s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:04:51 UTC | Release 1.4.1 deployed |
+| 06:05:11 UTC | Paged |
+| 06:05:46 UTC | Root cause identified |
+| 06:06:08 UTC | Reproduced with a failing test |
+| 06:06:33 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Setting POOL_SIZE = 1 in app/config.py serializes all database connections across threads, leading to queueing and high latency under load.
+
+- **Culprit commit:** `3390cde` (matches ground truth)
+- **Files:** app/config.py
+
+## How to reproduce
+
+GET /health under load with POOL_SIZE=1 exhibits high latency compared to baseline.
+
+Expected error: `High latency / p95 spike on /health and other endpoints due to connection pool size being set to 1.`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+from app import config
+
+def test_pool_size_baseline(client):
+    assert config.POOL_SIZE >= 8
+```
+
+## Fix attempt 1: verified
+
+Restored database connection pool size default from 1 back to 8 in app/config.py to eliminate connection queueing and latency spikes under load.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/config.py b/app/config.py
+index f3c8c7e..e88477f 100644
+--- a/app/config.py
++++ b/app/config.py
+@@ -4,8 +4,7 @@ import os
+ DB_PATH = os.environ.get("DB_PATH", "data/shop.db")
+ LOG_PATH = os.environ.get("LOG_PATH", "logs/app.log")
+ FLAGS_PATH = os.environ.get("FLAGS_PATH", "config/flags.json")
+-# SQLite serialises writes anyway, so one connection avoids lock contention entirely
+-POOL_SIZE = int(os.environ.get("POOL_SIZE", "1"))
++POOL_SIZE = int(os.environ.get("POOL_SIZE", "8"))
+ POOL_TIMEOUT = float(os.environ.get("POOL_TIMEOUT", "2"))
+ PAYMENT_MAX_RETRIES = int(os.environ.get("PAYMENT_MAX_RETRIES", "3"))
+ # tests set this so unhandled errors surface with their real traceback
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..49537e2
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,4 @@
++from app import config
++
++def test_pool_size_baseline(client):
++    assert config.POOL_SIZE >= 8
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+___________________________ test_pool_size_baseline ___________________________
+tests\test_incident.py:4: in test_pool_size_baseline
+    assert config.POOL_SIZE >= 8
+E   assert 1 >= 8
+E    +  where 1 = config.POOL_SIZE
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_pool_size_baseline - assert 1 >= 8
+1 failed in 0.93s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 75.5 rps, 0.0% errors, p95 43.7ms
+
+## Cost
+
+13 model calls, 52148 prompt + 509 completion tokens, 13 agent steps.

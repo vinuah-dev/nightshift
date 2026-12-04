@@ -1,0 +1,50 @@
+# Incident packet
+
+## Alerts
+- HighLatency: GET /products p95 4297ms (baseline 62ms)
+- HighErrorRate: 100% of requests failing
+
+## Deploys and process events
+- 2026-12-04T13:18:55+00:00 deploy {"version": "1.4.0", "sha": "5c33dd1", "by": "ci"}
+- 2026-12-04T13:19:50+00:00 deploy {"version": "1.4.1", "sha": "28141c1", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 2.1 rps, error rate 100.0%, p95 4520.4ms
+- GET /customers/{email}/orders: 6 req, errors 100%, timeouts 0, p95 4703.7ms (baseline 92ms)
+- GET /products: 8 req, errors 100%, timeouts 0, p95 4548.8ms (baseline 62ms)
+- GET /products/{pid}: 10 req, errors 100%, timeouts 0, p95 3485.7ms (baseline 53ms)
+- POST /orders: 18 req, errors 100%, timeouts 0, p95 4335.2ms (baseline 101ms)
+server: rss 59.8MB (baseline 57MB), threads 11, db pool in use 8/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] PoolExhausted @ app/db.py:31 in acquire x54 (e.g. /customers/user2540@example.com/orders): app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+
+Most common traceback (trimmed):
+```
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-131847-F04\repo\app\db.py", line 57, in connection
+    conn = _pool.acquire()
+           ^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-131847-F04\repo\app\db.py", line 31, in acquire
+    raise PoolExhausted(
+app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+```
+
+## Warnings: before deploy -> after deploy
+- payment provider error, retrying {"attempt": 1, "status": 503}: 3 -> 2
+- thumbnail cdn slow: 3 -> 1
+
+## Commits since the last good release (v1.4.0)
+28141c1 12-04 13:17 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+c782393 12-04 11:19 Rohan Mehta: feat: related products on the product page, same connection
+
+ app/main.py | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+6fffa0a 12-04 10:19 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

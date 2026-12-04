@@ -69,6 +69,14 @@ a { color: var(--series); }
 .go.busy .spin { display: inline-block; }
 .icon-btn { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; display: grid; place-items: center; flex: none; }
 .icon-btn:hover { border-color: var(--accent); }
+.static-note { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.static-note a, .about a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.static-note a:hover, .about a:hover { text-decoration: underline; }
+.about { margin: 4px 2px 8px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  font-size: 13px; line-height: 1.5; color: var(--text-2); box-shadow: var(--shadow); }
+.about b { color: var(--text); display: block; margin-bottom: 4px; font-size: 13.5px; }
+.about code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+.runitem .feat { color: var(--accent); font-weight: 600; }
 
 /* ---------- layout ---------- */
 .layout { display: grid; grid-template-columns: 290px minmax(0,1fr); height: calc(100vh - 64px); }
@@ -258,6 +266,7 @@ details[open] > :not(summary) { animation: rise .35s var(--ease); }
 @media (max-width: 1180px) { .grid2 { grid-template-columns: 1fr; } .charts { grid-template-columns: 1fr; } #scn { max-width: 220px; } }
 @media (max-width: 860px) {
   .top { height: auto; flex-wrap: wrap; padding: 10px 16px; }
+  .static-note { display: none; }
   .start { width: 100%; flex-wrap: wrap; }
   .start .ctl { flex: 1 1 160px; } #scn { max-width: none; } .go { flex: 1 1 calc(100% - 52px); justify-content: center; }
   .layout { grid-template-columns: 1fr; height: auto; }
@@ -295,6 +304,8 @@ details[open] > :not(summary) { animation: rise .35s var(--ease); }
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+// set by scripts/export_site.py: a static copy of recorded runs, nothing can be started from it
+const STATIC = window.NS_STATIC || null;
 const STATUS = { resolved: ["good", "Resolved"], running: ["live", "Live"], failed: ["bad", "Failed"],
   llm_error: ["warn", "Model quota"], escalated: ["warn", "Escalated"], not_detected: ["warn", "No alert"], "no result": ["", "No result"] };
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -310,9 +321,16 @@ function pill(status, live) {
   return `<span class="pill ${cls}">${esc(label)}</span>`;
 }
 async function api(path, opts) {
+  if (STATIC) {
+    if (path === "/api/active") return { running: false };
+    path = "." + path + ".json";
+  }
   const r = await fetch(path, opts);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   return r.json();
+}
+function fileLink(id, name) {
+  return STATIC ? `api/runs/${encodeURIComponent(id)}/${name}.txt` : `/api/runs/${encodeURIComponent(id)}/${name}`;
 }
 // replace a region only when its markup changed, so open panels, hover and animations survive polling
 function patch(el, html) {
@@ -349,7 +367,7 @@ async function loadRuns() {
     html += `<button class="runitem ${r.id === state.sel ? "sel" : ""}" data-id="${esc(r.id)}">
       <div class="l1"><span class="sid">${esc(r.scenario)}</span>${pill(r.status, r.status === "running")}<span class="tm">${r.mttr_s ? "⏱ " + mmss(r.mttr_s) : ""}</span></div>
       <div class="l2">${esc(r.title || "")}</div>
-      <div class="l3"><span>${esc(w.time)} UTC</span>${scripted ? "<span>· scripted</span>" : r.llm ? `<span>· ${esc(r.llm.replace(/^\w+:/, ""))}</span>` : ""}</div>
+      <div class="l3">${STATIC && r.id === STATIC.featured ? `<span class="feat">★ featured ·</span>` : ""}<span>${esc(w.time)} UTC</span>${scripted ? "<span>· scripted</span>" : r.llm ? `<span>· ${esc(r.llm.replace(/^\w+:/, ""))}</span>` : ""}</div>
     </button>`;
   });
   patch($("#runs"), html || `<div class="muted" style="padding:8px">No runs yet.</div>`);
@@ -703,7 +721,7 @@ function proof(d, tl) {
   });
   html += escalation(d, tl);
   if (d.repro_test) html += `<details data-k="test" ${det("test", false)}><summary>Repro test the agent wrote</summary><pre class="code">${esc(d.repro_test)}</pre></details>`;
-  html += `<div class="links">${d.agent.length || d.finished ? `<a href="/api/runs/${encodeURIComponent(d.id)}/packet" target="_blank">Triage packet ↗</a>` : ""}${d.finished ? `<a href="/api/runs/${encodeURIComponent(d.id)}/report" target="_blank">Incident report ↗</a>` : ""}</div>`;
+  html += `<div class="links">${d.agent.length || d.finished ? `<a href="${fileLink(d.id, "packet")}" target="_blank">Triage packet ↗</a>` : ""}${d.finished ? `<a href="${fileLink(d.id, "report")}" target="_blank">Incident report ↗</a>` : ""}</div>`;
   return html + `</div>`;
 }
 function escalation(d, tl) {
@@ -823,12 +841,28 @@ function chart(el, pts, get, fmt, name, base, x0, x1, marks, tFault, animate, li
 
 let rz;
 window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (state.data && state.view) { state.view.chartKey = "resize"; renderCharts(state.data, timeline(state.data)); } }, 150); });
+if (STATIC) {
+  ["#scn", "#mode", "#go"].forEach(s => { $(s).style.display = "none"; });
+  const note = document.createElement("div");
+  note.className = "static-note";
+  note.innerHTML = `Real incidents, recorded. <a href="${esc(STATIC.repo)}" target="_blank" rel="noopener">Run one live yourself ↗</a>`;
+  $(".start").prepend(note);
+  const about = document.createElement("div");
+  about.className = "about";
+  about.innerHTML = `<b>Recorded incidents, nothing staged</b>Each run is a real fault injected into a live service and
+    handled by NightShift on a free Gemini model: every eval run behind the README numbers is here. Open one to see the
+    charts, every agent step, the proof and the grade. ★ is a good first pick: its first fix passed the tests and was
+    still rejected in live traffic.<br><br>Live mode needs the service running locally:
+    <code>python -m nightshift.dashboard</code> · <a href="${esc(STATIC.repo)}" target="_blank" rel="noopener">GitHub ↗</a>`;
+  $("#side").prepend(about);
+}
 (async () => {
   await Promise.all([loadRuns(), loadScenarios(), refreshActive()]);
   const want = location.hash.slice(1);
-  const first = state.runs.find(r => r.id === want) || state.runs.find(r => r.status === "running") || state.runs.find(r => r.status === "resolved");
+  const first = state.runs.find(r => r.id === want) || (STATIC && state.runs.find(r => r.id === STATIC.featured))
+    || state.runs.find(r => r.status === "running") || state.runs.find(r => r.status === "resolved");
   if (first) select(first.id);
-  setInterval(() => { loadRuns(); refreshActive(); }, 5000);
+  if (!STATIC) setInterval(() => { loadRuns(); refreshActive(); }, 5000);
 })();
 </script>
 </body>

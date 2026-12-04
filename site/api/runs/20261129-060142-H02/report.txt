@@ -1,0 +1,139 @@
+# Incident report: H02
+
+**Status:** resolved · **time to resolve:** 116.1s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:02:12 UTC | Release 1.4.1 deployed |
+| 06:02:25 UTC | Paged |
+| 06:02:44 UTC | Root cause identified |
+| 06:03:09 UTC | Reproduced with a failing test |
+| 06:03:36 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 81b789f introduced a slow blocking BIN lookup service call (taking 0.8-1.6 seconds) on every payment charge, directly violating the latency requirement for payment processing.
+
+- **Culprit commit:** `81b789f` (matches ground truth)
+- **Files:** app/payments.py
+
+## How to reproduce
+
+POST /orders/{id}/pay with valid order id and card details
+
+Expected error: `High latency on POST /orders/{id}/pay due to blocking BIN lookup service (taking 0.8-1.6s per charge)`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import time
+from tests.test_api import _order
+
+def test_pay_latency(client):
+    oid = _order(client).json()["id"]
+    start = time.time()
+    r = client.post(f"/orders/{oid}/pay", json={"card": "4242424242424242"})
+    duration = time.time() - start
+    assert r.status_code == 200
+    assert duration < 0.3, f"Payment took {duration:.2f}s, expected < 0.3s"
+```
+
+## Fix attempt 1: verified
+
+Reverted commit 81b789f which introduced a slow blocking BIN lookup (taking 0.8-1.6s) on payment charges, resolving the high latency on POST /orders/{id}/pay.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/payments.py b/app/payments.py
+index 9670ae8..cd3a795 100644
+--- a/app/payments.py
++++ b/app/payments.py
+@@ -25,16 +25,7 @@ class FakeProvider:
+         return ProviderResponse(200, {"charge_id": f"ch_{random.getrandbits(40):x}", "amount": amount})
+ 
+ 
+-class FakeBinService:
+-    """Card-network BIN directory: which bank issued a card. A remote service, so it is slow."""
+-
+-    def lookup(self, card):
+-        time.sleep(random.uniform(0.8, 1.6))
+-        return {"bin": card[:6], "issuer": "HDFC" if card.startswith("4") else "unknown"}
+-
+-
+ provider = FakeProvider()
+-bin_service = FakeBinService()
+ 
+ 
+ class PaymentError(RuntimeError):
+@@ -43,8 +34,6 @@ class PaymentError(RuntimeError):
+ 
+ def charge(order_id, amount, card):
+     """Returns ('paid', charge_id) or ('declined', None). Raises PaymentError if the provider stays down."""
+-    issuer = bin_service.lookup(card)  # fraud check: who issued this card?
+-    log.info("bin lookup", extra={"order_id": order_id, "issuer": issuer["issuer"]})
+     for attempt in range(1, config.PAYMENT_MAX_RETRIES + 1):
+         resp = provider.charge(card, amount)
+         if resp.status == 200:
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..df6a90f
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,10 @@
++import time
++from tests.test_api import _order
++
++def test_pay_latency(client):
++    oid = _order(client).json()["id"]
++    start = time.time()
++    r = client.post(f"/orders/{oid}/pay", json={"card": "4242424242424242"})
++    duration = time.time() - start
++    assert r.status_code == 200
++    assert duration < 0.3, f"Payment took {duration:.2f}s, expected < 0.3s"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________________________ test_pay_latency _______________________________
+tests\test_incident.py:10: in test_pay_latency
+    assert duration < 0.3, f"Payment took {duration:.2f}s, expected < 0.3s"
+E   AssertionError: Payment took 0.88s, expected < 0.3s
+E   assert 0.8794231414794922 < 0.3
+------------------------------ Captured log call ------------------------------
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.payments:payments.py:47 bin lookup
+INFO     shoplite.api:main.py:51 request
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_pay_latency - AssertionError: Payment too...
+1 failed in 1.88s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 77.5 rps, 0.0% errors, p95 47.2ms
+
+## Cost
+
+10 model calls, 43796 prompt + 508 completion tokens, 10 agent steps.

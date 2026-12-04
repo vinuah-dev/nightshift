@@ -1,0 +1,52 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: POST /orders failing 16%
+
+## Deploys and process events
+- 2026-11-29T06:42:05+00:00 deploy {"version": "1.4.0", "sha": "daf501d", "by": "ci"}
+- 2026-11-29T06:42:32+00:00 deploy {"version": "1.4.1", "sha": "1dba555", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 74.0 rps, error rate 3.2%, p95 41.6ms
+- GET /customers/{email}/orders: 180 req, errors 0%, timeouts 0, p95 6.5ms (baseline 6ms)
+- GET /health: 56 req, errors 0%, timeouts 0, p95 4.2ms (baseline 4ms)
+- GET /orders/{id}: 233 req, errors 0%, timeouts 0, p95 4.0ms (baseline 4ms)
+- GET /products: 313 req, errors 0%, timeouts 0, p95 5.3ms (baseline 5ms)
+- GET /products/{pid}: 247 req, errors 0%, timeouts 0, p95 5.3ms (baseline 5ms)
+- POST /orders: 280 req, errors 17%, timeouts 0, p95 17.5ms (baseline 18ms)
+- POST /orders/{id}/pay: 172 req, errors 0%, timeouts 0, p95 54.7ms (baseline 54ms)
+server: rss 59.2MB (baseline 58MB), threads 9, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] KeyError @ app/pricing.py:16 in tax_v2 x64 (e.g. /orders): KeyError: 'GA'
+
+Most common traceback (trimmed):
+```
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261129-064205-F08\repo\app\pricing.py", line 28, in price_order
+    tax = tax_v2(taxable, region)
+          ^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261129-064205-F08\repo\app\pricing.py", line 16, in tax_v2
+    return round(amount * REGION_RATES[region], 2)
+                          ~~~~~~~~~~~~^^^^^^^^
+KeyError: 'GA'
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 6 -> 8
+- payment provider error, retrying {"attempt": 1, "status": 503}: 4 -> 1
+
+## Commits since the last good release (v1.4.0)
+1dba555 11-29 06:40 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+8722abf 11-29 04:42 Asha Iyer: chore: roll out new tax engine to 60% of customers
+
+ config/flags.json | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+4167c2f 11-29 03:42 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)

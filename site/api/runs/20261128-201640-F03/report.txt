@@ -1,0 +1,119 @@
+# Incident report: F03
+
+**Status:** resolved · **time to resolve:** 130.0s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:17:12 UTC | Release 1.4.1 deployed |
+| 20:17:30 UTC | Paged |
+| 20:18:06 UTC | Root cause identified |
+| 20:18:22 UTC | Reproduced with a failing test |
+| 20:18:55 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 3f18ad9 renamed the environment variable for database path from DB_PATH to SHOPLITE_DB_PATH in app/config.py, breaking all code, tests, and deployment environments that configure DB_PATH.
+
+- **Culprit commit:** `3f18ad9` (matches ground truth)
+- **Files:** app/config.py
+
+## How to reproduce
+
+Start app or run tests where DB_PATH env var is used instead of SHOPLITE_DB_PATH
+
+Expected error: `sqlite3.OperationalError: unable to open database file`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import os
+import importlib
+from app import config
+
+def test_db_path_respects_legacy_env_var():
+    os.environ["DB_PATH"] = "custom/path/shop.db"
+    if "SHOPLITE_DB_PATH" in os.environ:
+        del os.environ["SHOPLITE_DB_PATH"]
+    
+    importlib.reload(config)
+    assert config.DB_PATH == "custom/path/shop.db"
+```
+
+## Fix attempt 1: verified
+
+Fixed app startup failure caused by environment variable refactoring in commit 3f18ad9. Updated app/config.py to fall back to the legacy DB_PATH environment variable if SHOPLITE_DB_PATH is not set, ensuring backward compatibility with test suites, seeding scripts, and deployment configurations.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/config.py b/app/config.py
+index 1700698..842b460 100644
+--- a/app/config.py
++++ b/app/config.py
+@@ -1,7 +1,7 @@
+ """Runtime configuration, read from environment variables."""
+ import os
+ 
+-DB_PATH = os.environ.get("SHOPLITE_DB_PATH", "data/shop.db")
++DB_PATH = os.environ.get("SHOPLITE_DB_PATH", os.environ.get("DB_PATH", "data/shop.db"))
+ LOG_PATH = os.environ.get("LOG_PATH", "logs/app.log")
+ FLAGS_PATH = os.environ.get("FLAGS_PATH", "config/flags.json")
+ POOL_SIZE = int(os.environ.get("POOL_SIZE", "8"))
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..02e0023
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,11 @@
++import os
++import importlib
++from app import config
++
++def test_db_path_respects_legacy_env_var():
++    os.environ["DB_PATH"] = "custom/path/shop.db"
++    if "SHOPLITE_DB_PATH" in os.environ:
++        del os.environ["SHOPLITE_DB_PATH"]
++    
++    importlib.reload(config)
++    assert config.DB_PATH == "custom/path/shop.db"
+```
+
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+____________________ test_db_path_respects_legacy_env_var _____________________
+tests\test_incident.py:11: in test_db_path_respects_legacy_env_var
+    assert config.DB_PATH == "custom/path/shop.db"
+E   AssertionError: assert 'data/shop.db' == 'custom/path/shop.db'
+E     
+E     - custom/path/shop.db
+E     + data/shop.db
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_db_path_respects_legacy_env_var - Asserti...
+1 failed in 0.19s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 74.1 rps, 0.0% errors, p95 52.2ms
+
+## Cost
+
+17 model calls, 97856 prompt + 729 completion tokens, 17 agent steps.

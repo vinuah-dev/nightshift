@@ -1,0 +1,82 @@
+# Incident packet
+
+## Alerts
+- HighLatency: GET /customers/{email}/orders p95 2016ms (baseline 7ms)
+
+## Deploys and process events
+- 2026-11-29T06:37:35+00:00 deploy {"version": "1.4.0", "sha": "4b292a3", "by": "ci"}
+- 2026-11-29T06:38:01+00:00 deploy {"version": "1.4.1", "sha": "a015d31", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 18.3 rps, error rate 10.1%, p95 2016.8ms
+- GET /customers/{email}/orders: 36 req, errors 22%, timeouts 0, p95 2018.1ms (baseline 7ms)
+- GET /health: 9 req, errors 11%, timeouts 0, p95 2016.8ms (baseline 5ms)
+- GET /orders/{id}: 59 req, errors 3%, timeouts 0, p95 50.6ms (baseline 4ms)
+- GET /products: 85 req, errors 8%, timeouts 0, p95 2019.1ms (baseline 6ms)
+- GET /products/{pid}: 68 req, errors 12%, timeouts 0, p95 2020.4ms (baseline 5ms)
+- POST /orders: 64 req, errors 11%, timeouts 0, p95 2015.4ms (baseline 20ms)
+- POST /orders/{id}/pay: 45 req, errors 9%, timeouts 4, p95 5001.5ms (baseline 55ms)
+server: rss 61.5MB (baseline 58MB), threads 21, db pool in use 8/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] PoolExhausted @ app/db.py:31 in acquire x36 (e.g. /products): app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+
+Most common traceback (trimmed):
+```
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<repo>\runs\20261129-063734-F07\repo\app\db.py", line 57, in connection
+    conn = _pool.acquire()
+           ^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261129-063734-F07\repo\app\db.py", line 31, in acquire
+    raise PoolExhausted(
+app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+```
+
+## Warnings: before deploy -> after deploy
+- payment provider error, retrying {"attempt": 3, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 11, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 13, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 8, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 10, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 5, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 15, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 12, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 4, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 7, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 2, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 1, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 17, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 9, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 14, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 6, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 16, "status": 402}: 0 -> 8
+- payment provider error, retrying {"attempt": 18, "status": 402}: 0 -> 7
+- payment provider error, retrying {"attempt": 21, "status": 402}: 0 -> 6
+- payment provider error, retrying {"attempt": 20, "status": 402}: 0 -> 6
+- payment provider error, retrying {"attempt": 1, "status": 503}: 7 -> 6
+- payment provider error, retrying {"attempt": 19, "status": 402}: 0 -> 6
+- payment provider error, retrying {"attempt": 22, "status": 402}: 0 -> 5
+- payment provider error, retrying {"attempt": 23, "status": 402}: 0 -> 4
+- payment provider error, retrying {"attempt": 24, "status": 402}: 0 -> 3
+- payment provider error, retrying {"attempt": 25, "status": 402}: 0 -> 2
+- thumbnail cdn slow: 5 -> 1
+- payment provider error, retrying {"attempt": 26, "status": 402}: 0 -> 1
+
+## Commits since the last good release (v1.4.0)
+a015d31 11-29 06:36 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+7d0e37a 11-29 04:38 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)
+8a4978b 11-29 03:38 Rohan Mehta: fix: retry soft declines until the provider gives a final answer
+
+ app/payments.py | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+fc82b8e 11-29 02:38 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

@@ -1,0 +1,42 @@
+# Incident report: F03
+
+**Status:** llm_error · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:51:52 UTC | Release 1.4.1 deployed |
+| 06:52:12 UTC | Paged |
+| 06:53:08 UTC | Root cause identified |
+| 06:53:20 UTC | Reproduced with a failing test |
+
+## Root cause
+
+Commit 484859a renamed the environment variable for DB_PATH to SHOPLITE_DB_PATH in app/config.py, but seed.py, tests/conftest.py, and README.md still use DB_PATH, causing configuration mismatch and database startup failure.
+
+- **Culprit commit:** `484859a` (matches ground truth)
+- **Files:** app/config.py
+
+## How to reproduce
+
+Start application when data/ directory does not exist or when DB_PATH env var is set.
+
+Expected error: `sqlite3.OperationalError: unable to open database file`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import os
+import importlib
+from app import config
+
+def test_db_path_env():
+    os.environ["DB_PATH"] = "/test/custom/shop.db"
+    importlib.reload(config)
+    assert config.DB_PATH == "/test/custom/shop.db"
+```
+
+## Cost
+
+13 model calls, 81703 prompt + 579 completion tokens, 14 agent steps.

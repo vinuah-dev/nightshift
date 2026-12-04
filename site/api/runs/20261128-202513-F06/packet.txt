@@ -1,0 +1,54 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: 19% of requests failing
+
+## Deploys and process events
+- 2026-11-28T20:25:15+00:00 deploy {"version": "1.4.0", "sha": "60acf08", "by": "ci"}
+- 2026-11-28T20:25:43+00:00 deploy {"version": "1.4.1", "sha": "6aa14cc", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 54.9 rps, error rate 26.5%, p95 23.7ms
+- GET /customers/{email}/orders: 172 req, errors 0%, timeouts 0, p95 11.7ms (baseline 18ms)
+- GET /health: 54 req, errors 0%, timeouts 0, p95 12.0ms (baseline 30ms)
+- GET /products: 308 req, errors 0%, timeouts 0, p95 12.2ms (baseline 19ms)
+- GET /products/{pid}: 273 req, errors 0%, timeouts 0, p95 10.4ms (baseline 13ms)
+- POST /orders: 291 req, errors 100%, timeouts 0, p95 33.2ms (baseline 35ms)
+server: rss 59.2MB (baseline 57MB), threads 9, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] ValueError @ app/main.py:82 in _fmt_date x304 (e.g. /orders): ValueError: time data '2026-11-28T20:25:45+00:00' does not match format '%Y-%m-%d %H:%M:%S'
+
+Most common traceback (trimmed):
+```
+    return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").strftime("%d %b %Y, %I:%M %p")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py", line 567, in _strptime_datetime
+    tt, fraction, gmtoff_fraction = _strptime(data_string, format)
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py", line 349, in _strptime
+    raise ValueError("time data %r does not match format %r" %
+ValueError: time data '2026-11-28T20:25:45+00:00' does not match format '%Y-%m-%d %H:%M:%S'
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 3 -> 6
+- payment provider error, retrying {"attempt": 1, "status": 503}: 7 -> 0
+
+## Commits since the last good release (v1.4.0)
+6aa14cc 11-28 20:23 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+c461252 11-28 18:25 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+7379bf2 11-28 17:25 Priya Nair: feat: show order times in 12-hour format
+
+ app/main.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+0499dac 11-28 16:25 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)

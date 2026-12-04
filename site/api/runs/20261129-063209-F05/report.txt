@@ -1,0 +1,135 @@
+# Incident report: F05
+
+**Status:** resolved · **time to resolve:** 134.0s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:32:38 UTC | Release 1.4.1 deployed |
+| 06:32:53 UTC | Paged |
+| 06:33:08 UTC | Root cause identified |
+| 06:33:55 UTC | Reproduced with a failing test |
+| 06:34:22 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+An unbounded in-memory dictionary `_thumb_cache` is used to cache rendered thumbnails keyed by `str(request.url)`, causing a memory leak as unique URLs accumulate indefinitely.
+
+- **Culprit commit:** `49775db` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+Make multiple requests to GET /products/{pid} with varying query parameters or URLs, observing memory usage growth or inspecting `_thumb_cache` size.
+
+Expected error: `MemoryGrowth: rss 228MB (baseline 58MB) due to unbounded in-memory cache `_thumb_cache` in app/main.py keyed by `str(request.url)``
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import app.main
+
+def test_no_thumb_cache_leak(client):
+    assert not hasattr(app.main, "_thumb_cache"), "app.main should not have unbounded _thumb_cache"
+```
+
+## Fix attempt 1: verified
+
+Reverted commit 49775db which introduced an unbounded in-memory thumbnail cache (`_thumb_cache`) keyed by `str(request.url)`, causing severe memory growth (RSS leak). Added a reproduction test verifying no such cache exists.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 40dbac2..f63eeaa 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -78,14 +78,6 @@ def thumbnail_urls(pid):
+     return {s: f"https://cdn.shoplite.example/p/{pid}/{s}.webp" for s in ("sm", "md", "lg")}
+ 
+ 
+-_thumb_cache = {}
+-
+-
+-def render_thumbnails(pid):
+-    """Pre-render image buffers so hot products skip the CDN."""
+-    return {s: bytearray(b"\x80" * (n * n * 3)) for s, n in (("sm", 96), ("md", 320), ("lg", 480))}
+-
+-
+ def _fmt_date(raw):
+     return datetime.fromisoformat(raw).strftime("%d %b %Y, %H:%M")
+ 
+@@ -125,7 +117,7 @@ def list_products(limit: int = 20, offset: int = 0):
+ 
+ 
+ @app.get("/products/{pid}")
+-def get_product(pid: int, request: Request):
++def get_product(pid: int):
+     with db.connection() as c:
+         row = c.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+         if row is None:
+@@ -133,9 +125,6 @@ def get_product(pid: int, request: Request):
+         product = dict(row)
+     if random.random() < 0.02:
+         log.warning("thumbnail cdn slow", extra={"product_id": pid, "cdn_ms": random.randint(800, 1500)})
+-    key = str(request.url)
+-    if key not in _thumb_cache:
+-        _thumb_cache[key] = render_thumbnails(pid)
+     product["thumbnails"] = thumbnail_urls(pid)
+     return product
+ 
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..9649060
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,4 @@
++import app.main
++
++def test_no_thumb_cache_leak(client):
++    assert not hasattr(app.main, "_thumb_cache"), "app.main should not have unbounded _thumb_cache"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________________________ test_no_thumb_cache_leak ___________________________
+tests\test_incident.py:4: in test_no_thumb_cache_leak
+    assert not hasattr(app.main, "_thumb_cache"), "app.main should not have unbounded _thumb_cache"
+E   AssertionError: app.main should not have unbounded _thumb_cache
+E   assert not True
+E    +  where True = hasattr(<module 'app.main' from '<repo>\\runs\\20261129-063209-F05\\redcheck\\app\\main.py'>, '_thumb_cache')
+E    +    where <module 'app.main' from '<repo>\\runs\\20261129-063209-F05\\redcheck\\app\\main.py'> = app.main
+----------------------------- Captured log setup ------------------------------
+INFO     shoplite.api:main.py:25 startup
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_no_thumb_cache_leak - AssertionError: app...
+1 failed in 0.98s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 76.0 rps, 0.0% errors, p95 46.1ms
+
+## Cost
+
+17 model calls, 108431 prompt + 670 completion tokens, 17 agent steps.

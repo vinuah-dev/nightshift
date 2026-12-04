@@ -1,0 +1,40 @@
+# Incident packet
+
+## Alerts
+- HighLatency: GET /customers/{email}/orders p95 1721ms (baseline 6ms)
+
+## Deploys and process events
+- 2026-11-29T06:15:11+00:00 deploy {"version": "1.4.0", "sha": "3f4bc76", "by": "ci"}
+- 2026-11-29T06:15:38+00:00 deploy {"version": "1.4.1", "sha": "c781913", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 29.7 rps, error rate 0.0%, p95 1188.0ms
+- GET /customers/{email}/orders: 67 req, errors 0%, timeouts 0, p95 1859.1ms (baseline 6ms)
+- GET /health: 18 req, errors 0%, timeouts 0, p95 3.1ms (baseline 5ms)
+- GET /orders/{id}: 111 req, errors 0%, timeouts 0, p95 2.9ms (baseline 4ms)
+- GET /products: 93 req, errors 0%, timeouts 0, p95 5.0ms (baseline 5ms)
+- GET /products/{pid}: 114 req, errors 0%, timeouts 0, p95 3.9ms (baseline 5ms)
+- POST /orders: 111 req, errors 0%, timeouts 0, p95 21.9ms (baseline 29ms)
+- POST /orders/{id}/pay: 80 req, errors 0%, timeouts 0, p95 54.8ms (baseline 57ms)
+server: rss 64.8MB (baseline 58MB), threads 11, db pool in use 1/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+(no exceptions logged)
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 3 -> 2
+- payment provider error, retrying {"attempt": 1, "status": 503}: 3 -> 0
+
+## Commits since the last good release (v1.4.0)
+c781913 11-29 06:13 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+04ace8b 11-29 04:15 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+f8d0154 11-29 03:15 Priya Nair: feat: show item count in order history
+
+ app/main.py | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)

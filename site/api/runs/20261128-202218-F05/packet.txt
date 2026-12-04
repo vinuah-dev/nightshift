@@ -1,0 +1,40 @@
+# Incident packet
+
+## Alerts
+- MemoryGrowth: rss 230MB (baseline 58MB)
+
+## Deploys and process events
+- 2026-11-28T20:22:20+00:00 deploy {"version": "1.4.0", "sha": "7b6cda0", "by": "ci"}
+- 2026-11-28T20:22:48+00:00 deploy {"version": "1.4.1", "sha": "d1a8c1e", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 76.0 rps, error rate 0.0%, p95 47.3ms
+- GET /customers/{email}/orders: 174 req, errors 0%, timeouts 0, p95 6.4ms (baseline 11ms)
+- GET /health: 41 req, errors 0%, timeouts 0, p95 5.2ms (baseline 10ms)
+- GET /orders/{id}: 274 req, errors 0%, timeouts 0, p95 5.0ms (baseline 8ms)
+- GET /products: 294 req, errors 0%, timeouts 0, p95 6.5ms (baseline 9ms)
+- GET /products/{pid}: 260 req, errors 0%, timeouts 0, p95 6.4ms (baseline 8ms)
+- POST /orders: 274 req, errors 0%, timeouts 0, p95 22.3ms (baseline 20ms)
+- POST /orders/{id}/pay: 202 req, errors 0%, timeouts 0, p95 57.8ms (baseline 60ms)
+server: rss 259.6MB (baseline 58MB), threads 10, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+(no exceptions logged)
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 6 -> 8
+- payment provider error, retrying {"attempt": 1, "status": 503}: 6 -> 6
+
+## Commits since the last good release (v1.4.0)
+d1a8c1e 11-28 20:20 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+08c5de8 11-28 18:22 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)
+43a047e 11-28 17:22 Rohan Mehta: perf: cache rendered thumbnails in-process
+
+ app/main.py | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)

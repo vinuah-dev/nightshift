@@ -1,0 +1,136 @@
+# Incident report: F01
+
+**Status:** resolved · **time to resolve:** 124.3s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 11:20:52 UTC | Release 1.4.1 deployed |
+| 11:21:05 UTC | Paged |
+| 11:21:21 UTC | Root cause identified |
+| 11:21:59 UTC | Reproduced with a failing test |
+| 11:22:24 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 19edce8 removed the `if coupon:` check before calling `coupon.strip()`, causing a TypeError/AttributeError when `coupon` is None.
+
+- **Culprit commit:** `19edce8` (matches ground truth)
+- **Files:** app/pricing.py
+
+## How to reproduce
+
+POST /orders with coupon=None (or omitted)
+
+Expected error: `AttributeError: 'NoneType' object has no attribute 'strip'`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_order_with_none_coupon(client):
+    body = {
+        "customer_email": "t@example.com",
+        "region": "MH",
+        "items": [{"product_id": 1, "qty": 1}],
+        "coupon": None
+    }
+    r = client.post("/orders", json=body)
+    assert r.status_code == 201
+    assert r.json()["total"] is not None
+```
+
+## Fix attempt 1: verified
+
+Fixed AttributeError in price_order when coupon is None by restoring the check `if coupon:` before calling `.strip()`.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/pricing.py b/app/pricing.py
+index d017a40..3dc5df5 100644
+--- a/app/pricing.py
++++ b/app/pricing.py
+@@ -20,9 +20,10 @@ def price_order(lines, coupon, region, customer_email):
+     """lines: list of (price, qty). Returns subtotal, discount, tax, total."""
+     subtotal = round(sum(p * q for p, q in lines), 2)
+     discount = 0.0
+-    code = coupon.strip().upper()
+-    if code in COUPONS:
+-        discount = round(subtotal * COUPONS[code], 2)
++    if coupon:
++        code = coupon.strip().upper()
++        if code in COUPONS:
++            discount = round(subtotal * COUPONS[code], 2)
+     taxable = subtotal - discount
+     if flags.enabled("new_tax_engine", customer_email):
+         tax = tax_v2(taxable, region)
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..5560067
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,10 @@
++def test_order_with_none_coupon(client):
++    body = {
++        "customer_email": "t@example.com",
++        "region": "MH",
++        "items": [{"product_id": 1, "qty": 1}],
++        "coupon": None
++    }
++    r = client.post("/orders", json=body)
++    assert r.status_code == 201
++    assert r.json()["total"] is not None
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`AttributeError`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+Users/<user>\AppData\Local\Programs\Python\Python311\Lib\site-packages\starlette\concurrency.py:34: in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\to_thread.py:65: in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:2706: in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:1100: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\fastapi\telemetry\_api.py:244: in _run_sync_endpoint
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+app\main.py:150: in create_order
+    subtotal, discount, tax, total = pricing.price_order(
+app\pricing.py:23: in price_order
+    code = coupon.strip().upper()
+           ^^^^^^^^^^^^
+E   AttributeError: 'NoneType' object has no attribute 'strip'
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_order_with_none_coupon - AttributeError: ...
+1 failed in 1.22s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 75.5 rps, 0.0% errors, p95 43.7ms
+
+## Cost
+
+14 model calls, 67824 prompt + 604 completion tokens, 14 agent steps.

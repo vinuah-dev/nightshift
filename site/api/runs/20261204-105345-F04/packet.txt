@@ -1,0 +1,51 @@
+# Incident packet
+
+## Alerts
+- HighLatency: GET /products/{pid} p95 2325ms (baseline 88ms)
+- HighErrorRate: 100% of requests failing
+
+## Deploys and process events
+- 2026-12-04T10:53:46+00:00 deploy {"version": "1.4.0", "sha": "82b0d31", "by": "ci"}
+- 2026-12-04T10:54:16+00:00 deploy {"version": "1.4.1", "sha": "017fa35", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 2.7 rps, error rate 100.0%, p95 2351.6ms
+- GET /customers/{email}/orders: 7 req, errors 100%, timeouts 0, p95 2301.9ms (baseline 91ms)
+- GET /health: 2 req, errors 100%, timeouts 0, p95 2324.1ms (baseline 85ms)
+- GET /products: 10 req, errors 100%, timeouts 0, p95 2403.8ms (baseline 81ms)
+- GET /products/{pid}: 15 req, errors 100%, timeouts 0, p95 2326.3ms (baseline 88ms)
+- POST /orders: 20 req, errors 100%, timeouts 0, p95 2403.4ms (baseline 113ms)
+server: rss 60.6MB (baseline 57MB), threads 13, db pool in use 8/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] PoolExhausted @ app/db.py:31 in acquire x66 (e.g. /orders): app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+
+Most common traceback (trimmed):
+```
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-105345-F04\repo\app\db.py", line 57, in connection
+    conn = _pool.acquire()
+           ^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-105345-F04\repo\app\db.py", line 31, in acquire
+    raise PoolExhausted(
+app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 1 -> 1
+- payment provider error, retrying {"attempt": 1, "status": 503}: 3 -> 1
+
+## Commits since the last good release (v1.4.0)
+017fa35 12-04 10:52 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+ad22d25 12-04 08:54 Rohan Mehta: feat: related products on the product page, same connection
+
+ app/main.py | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+0eec383 12-04 07:54 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

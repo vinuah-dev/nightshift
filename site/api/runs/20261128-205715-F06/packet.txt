@@ -1,0 +1,57 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: 17% of requests failing
+
+## Deploys and process events
+- 2026-11-28T20:57:16+00:00 deploy {"version": "1.4.0", "sha": "2af7b87", "by": "ci"}
+- 2026-11-28T20:57:43+00:00 deploy {"version": "1.4.1", "sha": "11a2cf0", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 50.9 rps, error rate 22.7%, p95 38.7ms
+- GET /customers/{email}/orders: 156 req, errors 0%, timeouts 0, p95 25.7ms (baseline 7ms)
+- GET /health: 52 req, errors 0%, timeouts 0, p95 21.7ms (baseline 5ms)
+- GET /orders/{id}: 25 req, errors 4%, timeouts 0, p95 4.9ms (baseline 6ms)
+- GET /products: 272 req, errors 0%, timeouts 0, p95 25.3ms (baseline 6ms)
+- GET /products/{pid}: 242 req, errors 0%, timeouts 0, p95 18.8ms (baseline 6ms)
+- POST /orders: 254 req, errors 90%, timeouts 0, p95 46.3ms (baseline 25ms)
+- POST /orders/{id}/pay: 16 req, errors 6%, timeouts 0, p95 52.0ms (baseline 56ms)
+server: rss 60.3MB (baseline 58MB), threads 9, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] ValueError @ app/main.py:82 in _fmt_date x269 (e.g. /orders/400364): ValueError: time data '2026-11-28T20:57:43+00:00' does not match format '%Y-%m-%d %H:%M:%S'
+
+Most common traceback (trimmed):
+```
+    return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").strftime("%d %b %Y, %I:%M %p")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py", line 567, in _strptime_datetime
+    tt, fraction, gmtoff_fraction = _strptime(data_string, format)
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py", line 349, in _strptime
+    raise ValueError("time data %r does not match format %r" %
+ValueError: time data '2026-11-28T20:57:43+00:00' does not match format '%Y-%m-%d %H:%M:%S'
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 8 -> 6
+- payment provider error, retrying {"attempt": 1, "status": 503}: 3 -> 0
+- payment provider error, retrying {"attempt": 2, "status": 503}: 1 -> 0
+
+## Commits since the last good release (v1.4.0)
+11a2cf0 11-28 20:55 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+dc71bfc 11-28 18:57 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+a573a1d 11-28 17:57 Priya Nair: feat: show order times in 12-hour format
+
+ app/main.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+839592f 11-28 16:57 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)

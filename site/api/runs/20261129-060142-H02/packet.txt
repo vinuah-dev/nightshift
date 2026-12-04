@@ -1,0 +1,40 @@
+# Incident packet
+
+## Alerts
+- HighLatency: POST /orders/{id}/pay p95 1528ms (baseline 54ms)
+
+## Deploys and process events
+- 2026-11-29T06:01:43+00:00 deploy {"version": "1.4.0", "sha": "73c29ea", "by": "ci"}
+- 2026-11-29T06:02:09+00:00 deploy {"version": "1.4.1", "sha": "42f9255", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 24.1 rps, error rate 0.4%, p95 1398.2ms
+- GET /customers/{email}/orders: 65 req, errors 0%, timeouts 0, p95 5.6ms (baseline 5ms)
+- GET /health: 15 req, errors 0%, timeouts 0, p95 7.3ms (baseline 4ms)
+- GET /orders/{id}: 86 req, errors 0%, timeouts 0, p95 4.0ms (baseline 4ms)
+- GET /products: 68 req, errors 0%, timeouts 0, p95 5.6ms (baseline 5ms)
+- GET /products/{pid}: 94 req, errors 0%, timeouts 0, p95 6.3ms (baseline 4ms)
+- POST /orders: 93 req, errors 2%, timeouts 0, p95 26.9ms (baseline 20ms)
+- POST /orders/{id}/pay: 60 req, errors 0%, timeouts 0, p95 1602.9ms (baseline 54ms)
+server: rss 57.2MB (baseline 58MB), threads 11, db pool in use 4/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+(no exceptions logged)
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 5 -> 1
+- payment provider error, retrying {"attempt": 1, "status": 503}: 5 -> 0
+
+## Commits since the last good release (v1.4.0)
+42f9255 11-29 06:00 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+746432e 11-29 04:02 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)
+81b789f 11-29 03:02 Rohan Mehta: feat: BIN lookup on every charge for fraud checks
+
+ app/payments.py | 11 +++++++++++
+ 1 file changed, 11 insertions(+)

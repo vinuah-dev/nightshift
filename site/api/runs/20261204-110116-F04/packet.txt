@@ -1,0 +1,52 @@
+# Incident packet
+
+## Alerts
+- HighLatency: GET /products p95 1855ms (baseline 84ms)
+
+## Deploys and process events
+- 2026-12-04T11:01:18+00:00 deploy {"version": "1.4.0", "sha": "35c5cc7", "by": "ci"}
+- 2026-12-04T11:01:51+00:00 deploy {"version": "1.4.1", "sha": "e5100eb", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 30.6 rps, error rate 2.9%, p95 210.7ms
+- GET /customers/{email}/orders: 58 req, errors 5%, timeouts 0, p95 2098.3ms (baseline 55ms)
+- GET /health: 21 req, errors 0%, timeouts 0, p95 47.8ms (baseline 65ms)
+- GET /orders/{id}: 110 req, errors 0%, timeouts 0, p95 64.6ms (baseline 65ms)
+- GET /products: 121 req, errors 5%, timeouts 0, p95 1855.0ms (baseline 84ms)
+- GET /products/{pid}: 109 req, errors 5%, timeouts 0, p95 1689.9ms (baseline 91ms)
+- POST /orders: 114 req, errors 4%, timeouts 0, p95 217.2ms (baseline 99ms)
+- POST /orders/{id}/pay: 80 req, errors 0%, timeouts 0, p95 172.9ms (baseline 169ms)
+server: rss 61.2MB (baseline 57MB), threads 11, db pool in use 8/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] PoolExhausted @ app/db.py:31 in acquire x31 (e.g. /orders): app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+
+Most common traceback (trimmed):
+```
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-110116-F04\repo\app\db.py", line 57, in connection
+    conn = _pool.acquire()
+           ^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-110116-F04\repo\app\db.py", line 31, in acquire
+    raise PoolExhausted(
+app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+```
+
+## Warnings: before deploy -> after deploy
+- payment provider error, retrying {"attempt": 1, "status": 503}: 3 -> 4
+- thumbnail cdn slow: 4 -> 1
+
+## Commits since the last good release (v1.4.0)
+e5100eb 12-04 10:59 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+fee5df5 12-04 09:01 Rohan Mehta: feat: related products on the product page, same connection
+
+ app/main.py | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+d4be3a6 12-04 08:01 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

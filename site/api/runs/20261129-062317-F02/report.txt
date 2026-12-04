@@ -1,0 +1,147 @@
+# Incident report: F02
+
+**Status:** resolved · **time to resolve:** 129.9s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:23:46 UTC | Release 1.4.1 deployed |
+| 06:23:59 UTC | Paged |
+| 06:24:19 UTC | Root cause identified |
+| 06:24:39 UTC | Reproduced with a failing test |
+| 06:25:24 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Migration 0004 dropped index idx_orders_customer on orders(customer_email, created_at), causing full table scans for GET /customers/{email}/orders queries.
+
+- **Culprit commit:** `ac0f8a2` (matches ground truth)
+- **Files:** app/migrations.py
+
+## How to reproduce
+
+GET /customers/old@example.com/orders
+
+Expected error: `HighLatency: GET /customers/{email}/orders p95 74ms due to dropped index idx_orders_customer`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import sqlite3
+import os
+
+def test_customer_orders_index_exists(client):
+    db_path = os.environ["DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA index_list('orders');")
+    indexes = [row[1] for row in cursor.fetchall()]
+    conn.close()
+    assert "idx_orders_customer" in indexes
+
+def test_customer_orders_query_plan(client):
+    db_path = os.environ["DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute(
+        "EXPLAIN QUERY PLAN SELECT id, total, status, created_at FROM orders WHERE customer_email = ? ORDER BY created_at DESC LIMIT 20;",
+        ("old@example.com",)
+    )
+    plan = " ".join(row[3] for row in cursor.fetchall())
+    conn.close()
+    assert "USING INDEX idx_orders_customer" in plan
+```
+
+## Fix attempt 1: verified
+
+Restored the dropped customer orders index by adding migration 0005_restore_orders_customer_index to re-create idx_orders_customer on orders(customer_email, created_at), resolving the latency on GET /customers/{email}/orders.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/migrations.py b/app/migrations.py
+index 6f8e37f..7a31213 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -26,4 +26,7 @@ MIGRATIONS = [
+         -- dropping it makes order inserts cheaper.
+         DROP INDEX IF EXISTS idx_orders_customer;
+     """),
++    ("0005_restore_orders_customer_index", """
++        CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
++    """),
+ ]
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..46466ab
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,23 @@
++import sqlite3
++import os
++
++def test_customer_orders_index_exists(client):
++    db_path = os.environ["DB_PATH"]
++    conn = sqlite3.connect(db_path)
++    cursor = conn.cursor()
++    cursor.execute("PRAGMA index_list('orders');")
++    indexes = [row[1] for row in cursor.fetchall()]
++    conn.close()
++    assert "idx_orders_customer" in indexes
++
++def test_customer_orders_query_plan(client):
++    db_path = os.environ["DB_PATH"]
++    conn = sqlite3.connect(db_path)
++    cursor = conn.cursor()
++    cursor.execute(
++        "EXPLAIN QUERY PLAN SELECT id, total, status, created_at FROM orders WHERE customer_email = ? ORDER BY created_at DESC LIMIT 20;",
++        ("old@example.com",)
++    )
++    plan = " ".join(row[3] for row in cursor.fetchall())
++    conn.close()
++    assert "USING INDEX idx_orders_customer" in plan
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+FF                                                                       [100%]
+================================== FAILURES ===================================
+______________________ test_customer_orders_index_exists ______________________
+tests\test_incident.py:11: in test_customer_orders_index_exists
+    assert "idx_orders_customer" in indexes
+E   AssertionError: assert 'idx_orders_customer' in []
+_______________________ test_customer_orders_query_plan _______________________
+tests\test_incident.py:23: in test_customer_orders_query_plan
+    assert "USING INDEX idx_orders_customer" in plan
+E   AssertionError: assert 'USING INDEX idx_orders_customer' in 'SCAN orders USE TEMP B-TREE FOR ORDER BY'
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_customer_orders_index_exists - AssertionE...
+FAILED tests/test_incident.py::test_customer_orders_query_plan - AssertionErr...
+2 failed in 1.00s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 75.3 rps, 0.0% errors, p95 45.3ms
+
+## Cost
+
+13 model calls, 55904 prompt + 890 completion tokens, 13 agent steps.

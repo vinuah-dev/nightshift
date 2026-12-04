@@ -1,0 +1,122 @@
+# Incident report: F03
+
+**Status:** resolved · **time to resolve:** 107.0s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:46:03 UTC | Release 1.4.1 deployed |
+| 20:46:22 UTC | Paged |
+| 20:46:43 UTC | Root cause identified |
+| 20:47:00 UTC | Reproduced with a failing test |
+| 20:47:23 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit cb544d6 renamed the environment variable from DB_PATH to SHOPLITE_DB_PATH, but the production deployment sets DB_PATH, causing config.DB_PATH to fall back to the default "data/shop.db" which might not exist or be accessible in the expected location relative to the working directory or because the env var mismatch.
+
+- **Culprit commit:** `cb544d6` (matches ground truth)
+- **Files:** app/config.py
+
+## How to reproduce
+
+Start the app without SHOPLITE_DB_PATH set or when DB_PATH expected as DB_PATH environment variable (or check default path / missing directory creation / relative path issue when running from different working directories, but specifically the env var was renamed from DB_PATH to SHOPLITE_DB_PATH while deployment environment sets DB_PATH).
+
+Expected error: `sqlite3.OperationalError: unable to open database file`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import os
+import pytest
+from fastapi.testclient import TestClient
+
+def test_legacy_db_path_env(monkeypatch):
+    monkeypatch.delenv("SHOPLITE_DB_PATH", raising=False)
+    monkeypatch.setenv("DB_PATH", "some/path.db")
+    import importlib
+    from app import config
+    importlib.reload(config)
+    # Since config.py only looks for SHOPLITE_DB_PATH, DB_PATH env var is ignored and falls back to default "data/shop.db"
+    assert config.DB_PATH == "some/path.db"
+```
+
+## Fix attempt 1: verified
+
+Fixed database environment variable configuration by falling back to legacy DB_PATH if SHOPLITE_DB_PATH is not set, restoring backwards compatibility with existing deployments.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/config.py b/app/config.py
+index 1700698..842b460 100644
+--- a/app/config.py
++++ b/app/config.py
+@@ -1,7 +1,7 @@
+ """Runtime configuration, read from environment variables."""
+ import os
+ 
+-DB_PATH = os.environ.get("SHOPLITE_DB_PATH", "data/shop.db")
++DB_PATH = os.environ.get("SHOPLITE_DB_PATH", os.environ.get("DB_PATH", "data/shop.db"))
+ LOG_PATH = os.environ.get("LOG_PATH", "logs/app.log")
+ FLAGS_PATH = os.environ.get("FLAGS_PATH", "config/flags.json")
+ POOL_SIZE = int(os.environ.get("POOL_SIZE", "8"))
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..2e2658d
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,12 @@
++import os
++import pytest
++from fastapi.testclient import TestClient
++
++def test_legacy_db_path_env(monkeypatch):
++    monkeypatch.delenv("SHOPLITE_DB_PATH", raising=False)
++    monkeypatch.setenv("DB_PATH", "some/path.db")
++    import importlib
++    from app import config
++    importlib.reload(config)
++    # Since config.py only looks for SHOPLITE_DB_PATH, DB_PATH env var is ignored and falls back to default "data/shop.db"
++    assert config.DB_PATH == "some/path.db"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+___________________________ test_legacy_db_path_env ___________________________
+tests\test_incident.py:12: in test_legacy_db_path_env
+    assert config.DB_PATH == "some/path.db"
+E   AssertionError: assert 'data/shop.db' == 'some/path.db'
+E     
+E     - some/path.db
+E     + data/shop.db
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_legacy_db_path_env - AssertionError: asse...
+1 failed in 0.78s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 73.5 rps, 0.0% errors, p95 47.6ms
+
+## Cost
+
+10 model calls, 34117 prompt + 925 completion tokens, 10 agent steps.

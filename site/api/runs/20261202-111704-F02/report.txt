@@ -1,0 +1,112 @@
+# Incident report: F02
+
+**Status:** failed · **agent:** scripted (pipeline test, not scored)
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 11:17:34 UTC | Release 1.4.1 deployed |
+| 11:17:48 UTC | Paged |
+| 11:17:53 UTC | Root cause identified |
+| 11:17:56 UTC | Reproduced with a failing test |
+| 11:18:10 UTC | Fix attempt 1 deployed (1.4.2): live check failed |
+
+## Root cause
+
+migration 0004 dropped idx_orders_customer; customer order history is a full scan
+
+- **Culprit commit:** `a6cd676` (matches ground truth)
+- **Files:** app/migrations.py
+
+## How to reproduce
+
+GET /customers/{email}/orders; EXPLAIN QUERY PLAN shows a scan, not the index
+
+Expected error: `query plan does not use idx_orders_customer`
+
+## Fix attempt 1: live check failed
+
+Revert the index-dropping migration
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/migrations.py b/app/migrations.py
+index 6f8e37f..cb02c5e 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -21,9 +21,4 @@ MIGRATIONS = [
+         CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
+         CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
+     """),
+-    ("0004_drop_unused_indexes", """
+-        -- idx_orders_customer showed almost no scans in last week's stats;
+-        -- dropping it makes order inserts cheaper.
+-        DROP INDEX IF EXISTS idx_orders_customer;
+-    """),
+ ]
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..da04c04
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,11 @@
++import os
++import sqlite3
++
++from app import db
++
++
++def test_customer_order_history_uses_index(client):
++    c = sqlite3.connect(os.environ["DB_PATH"])
++    plan = c.execute("EXPLAIN QUERY PLAN SELECT id, total, status, created_at FROM orders "
++                     "WHERE customer_email = ? ORDER BY created_at DESC LIMIT 20", ("x@example.com",)).fetchall()
++    assert any("idx_orders_customer" in str(row) for row in plan), f"full table scan: {plan}"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+___________________ test_customer_order_history_uses_index ____________________
+tests\test_incident.py:11: in test_customer_order_history_uses_index
+    assert any("idx_orders_customer" in str(row) for row in plan), f"full table scan: {plan}"
+E   AssertionError: full table scan: [(4, 0, 0, 'SCAN orders'), (21, 0, 0, 'USE TEMP B-TREE FOR ORDER BY')]
+E   assert False
+E    +  where False = any(<generator object test_customer_order_history_uses_index.<locals>.<genexpr> at 0x00000209AE5DD460>)
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_customer_order_history_uses_index - Asser...
+1 failed in 0.94s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: HighLatency
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 72.6 rps, 0.0% errors, p95 57.1ms
+
+## Escalated to a human
+
+NightShift could not verify a fix, so it stopped and is handing the incident over with everything above: the diagnosis, the repro test and why each attempt failed.
+
+Its own fixes were rolled back first (1 commit(s) reverted, deployed as 1.4.3, `be3a31f`), so production is back on the release that was running when it was paged. Error rate 0.0% before the rollback, 0.0% after. Code only: any migration a fix ran stays applied.
+
+## Cost
+
+13 model calls, 0 prompt + 0 completion tokens, 13 agent steps.

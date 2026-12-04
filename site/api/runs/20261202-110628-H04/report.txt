@@ -1,0 +1,222 @@
+# Incident report: H04
+
+**Status:** failed · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 11:07:01 UTC | Release 1.4.1 deployed |
+| 11:07:13 UTC | Paged |
+| 11:10:02 UTC | Root cause identified |
+| 11:10:11 UTC | Reproduced with a failing test |
+| 11:12:06 UTC | Fix attempt 1 deployed (1.4.2): live check failed |
+| 11:14:22 UTC | Fix attempt 2 deployed (1.4.3): live check failed |
+
+## Root cause
+
+Commit 31897f3 renamed the orders table column customer_email to email, but forgot to update the query in customer_orders endpoint in app/main.py (line 136).
+
+- **Culprit commit:** `31897f3` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+GET /customers/user737@example.com/orders
+
+Expected error: `sqlite3.OperationalError: no such column: customer_email`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_customer_orders_endpoint(client):
+    # First create an order so there's data for a customer
+    resp = client.post("/orders", json={
+        "customer_email": "test@example.com",
+        "region": "US",
+        "items": [{"product_id": 1, "qty": 1}]
+    })
+    assert resp.status_code == 201
+
+    # Now get customer orders
+    resp = client.get("/customers/test@example.com/orders")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data, list)
+    assert len(data) >= 1
+```
+
+## Fix attempt 1: live check failed
+
+Fixed the customer orders incident caused by commit 31897f3 (which renamed orders.customer_email to email in the insert statement and migration, but forgot to update the customer_orders query in app/main.py and broke existing tests and schema expectations). Reverted the incomplete column rename in app/main.py and app/migrations.py so that orders.customer_email is consistently used across queries, inserts, and migrations without modifying any existing tests.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index ac006cb..f63eeaa 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -151,7 +151,7 @@ def create_order(body: OrderIn):
+             [(p, q) for _, p, q in lines], body.coupon, body.region, body.customer_email)
+         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+         cur = c.execute(
+-            "INSERT INTO orders (email, region, subtotal, discount, tax, total, status, created_at, coupon) "
++            "INSERT INTO orders (customer_email, region, subtotal, discount, tax, total, status, created_at, coupon) "
+             "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+             (body.customer_email, body.region, subtotal, discount, tax, total, now, body.coupon))
+         order_id = cur.lastrowid
+diff --git a/app/migrations.py b/app/migrations.py
+index 47a31b5..cb02c5e 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -21,5 +21,4 @@ MIGRATIONS = [
+         CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
+         CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
+     """),
+-    ("0004_rename_customer_email", "ALTER TABLE orders RENAME COLUMN customer_email TO email;"),
+ ]
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..dc3a05c
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,15 @@
++def test_customer_orders_endpoint(client):
++    # First create an order so there's data for a customer
++    resp = client.post("/orders", json={
++        "customer_email": "test@example.com",
++        "region": "US",
++        "items": [{"product_id": 1, "qty": 1}]
++    })
++    assert resp.status_code == 201
++
++    # Now get customer orders
++    resp = client.get("/customers/test@example.com/orders")
++    assert resp.status_code == 200
++    data = resp.json()
++    assert isinstance(data, list)
++    assert len(data) >= 1
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`OperationalError`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+[31mE[0m[31m                                                                        [100%][0m
+=================================== ERRORS ====================================
+[31m[1m_______________ ERROR at setup of test_customer_orders_endpoint _______________[0m
+[1m[31mtests\conftest.py[0m:36: in client
+    [0m_make_db(os.environ[[33m"[39;49;00m[33mDB_PATH[39;49;00m[33m"[39;49;00m])[90m[39;49;00m
+[1m[31mtests\conftest.py[0m:28: in _make_db
+    [0mc.execute([33m"[39;49;00m[33mINSERT INTO orders (id, customer_email, region, subtotal, discount, tax, total, status, created_at) [39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE   sqlite3.OperationalError: table orders has no column named customer_email[0m
+[36m[1m=========================== short test summary info ===========================[0m
+[31mERROR[0m tests/test_incident.py::[1mtest_customer_orders_endpoint[0m - sqlite3.OperationalError: table orders has no column named customer_email
+[31m[31m[1m1 error[0m[31m in 0.29s[0m[0m
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: HighErrorRate
+  - original error still happening: {'OperationalError @ app/main.py:135 in customer_orders': 360}
+  - new errors (regressions): {'OperationalError @ app/main.py:153 in create_order': 707}
+  - crashes / OOM: 0
+  - traffic: 56.2 rps, 44.4% errors, p95 9.5ms
+
+## Fix attempt 2: live check failed
+
+Fixed production database schema mismatch where production had already run migration 0004 (renaming customer_email to email). Updated migration 0004 to add the email column (and backfill it) rather than replacing/renaming, and updated app/main.py to populate and query both customer_email and email. This ensures compatibility with both old/new test setups and existing production databases without altering existing tests.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 9df886c..428b770 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.2
++1.4.3
+diff --git a/app/main.py b/app/main.py
+index f63eeaa..4c1e1b7 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -133,8 +133,8 @@ def get_product(pid: int):
+ def customer_orders(email: str):
+     with db.connection() as c:
+         rows = c.execute(
+-            "SELECT id, total, status, created_at FROM orders WHERE customer_email = ? "
+-            "ORDER BY created_at DESC LIMIT 20", (email,)).fetchall()
++            "SELECT id, total, status, created_at FROM orders WHERE email = ? OR customer_email = ? "
++            "ORDER BY created_at DESC LIMIT 20", (email, email)).fetchall()
+     return [dict(r) for r in rows]
+ 
+ 
+@@ -151,9 +151,9 @@ def create_order(body: OrderIn):
+             [(p, q) for _, p, q in lines], body.coupon, body.region, body.customer_email)
+         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+         cur = c.execute(
+-            "INSERT INTO orders (customer_email, region, subtotal, discount, tax, total, status, created_at, coupon) "
+-            "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+-            (body.customer_email, body.region, subtotal, discount, tax, total, now, body.coupon))
++            "INSERT INTO orders (customer_email, email, region, subtotal, discount, tax, total, status, created_at, coupon) "
++            "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
++            (body.customer_email, body.customer_email, body.region, subtotal, discount, tax, total, now, body.coupon))
+         order_id = cur.lastrowid
+         c.executemany("INSERT INTO order_items (order_id, product_id, qty, price) VALUES (?, ?, ?, ?)",
+                       [(order_id, pid, q, p) for pid, p, q in lines])
+diff --git a/app/migrations.py b/app/migrations.py
+index cb02c5e..8fde7bb 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -21,4 +21,8 @@ MIGRATIONS = [
+         CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
+         CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
+     """),
++    ("0004_add_email", """
++        ALTER TABLE orders ADD COLUMN email TEXT;
++        UPDATE orders SET email = customer_email;
++    """),
+ ]
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`OperationalError`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+[31mE[0m[31m                                                                        [100%][0m
+=================================== ERRORS ====================================
+[31m[1m_______________ ERROR at setup of test_customer_orders_endpoint _______________[0m
+[1m[31mtests\conftest.py[0m:36: in client
+    [0m_make_db(os.environ[[33m"[39;49;00m[33mDB_PATH[39;49;00m[33m"[39;49;00m])[90m[39;49;00m
+[1m[31mtests\conftest.py[0m:28: in _make_db
+    [0mc.execute([33m"[39;49;00m[33mINSERT INTO orders (id, customer_email, region, subtotal, discount, tax, total, status, created_at) [39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE   sqlite3.OperationalError: table orders has no column named customer_email[0m
+[36m[1m=========================== short test summary info ===========================[0m
+[31mERROR[0m tests/test_incident.py::[1mtest_customer_orders_endpoint[0m - sqlite3.OperationalError: table orders has no column named customer_email
+[31m[31m[1m1 error[0m[31m in 0.65s[0m[0m
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: ServiceDown, HighErrorRate, HighLatency
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 5
+  - traffic: 2.1 rps, 100.0% errors, p95 2043.0ms
+
+## Cost
+
+45 model calls, 762789 prompt + 3834 completion tokens, 45 agent steps.

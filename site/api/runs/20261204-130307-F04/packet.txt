@@ -1,0 +1,54 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: 6% of requests failing
+- HighLatency: GET /products/{pid} p95 2054ms (baseline 64ms)
+
+## Deploys and process events
+- 2026-12-04T13:03:18+00:00 deploy {"version": "1.4.0", "sha": "2c0e263", "by": "ci"}
+- 2026-12-04T13:04:14+00:00 deploy {"version": "1.4.1", "sha": "516ad18", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 30.9 rps, error rate 1.9%, p95 198.0ms
+- GET /customers/{email}/orders: 55 req, errors 2%, timeouts 0, p95 229.5ms (baseline 73ms)
+- GET /health: 25 req, errors 4%, timeouts 0, p95 122.6ms (baseline 26ms)
+- GET /orders/{id}: 112 req, errors 0%, timeouts 0, p95 94.1ms (baseline 46ms)
+- GET /products: 122 req, errors 2%, timeouts 0, p95 381.2ms (baseline 38ms)
+- GET /products/{pid}: 106 req, errors 3%, timeouts 0, p95 412.1ms (baseline 64ms)
+- POST /orders: 118 req, errors 4%, timeouts 0, p95 1956.8ms (baseline 86ms)
+- POST /orders/{id}/pay: 79 req, errors 0%, timeouts 0, p95 150.0ms (baseline 115ms)
+server: rss 59.5MB (baseline 57MB), threads 11, db pool in use 8/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] PoolExhausted @ app/db.py:31 in acquire x18 (e.g. /orders/400352/pay): app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+
+Most common traceback (trimmed):
+```
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-130307-F04\repo\app\db.py", line 57, in connection
+    conn = _pool.acquire()
+           ^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261204-130307-F04\repo\app\db.py", line 31, in acquire
+    raise PoolExhausted(
+app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 3 -> 3
+- payment provider error, retrying {"attempt": 1, "status": 503}: 4 -> 1
+- payment provider error, retrying {"attempt": 2, "status": 503}: 1 -> 0
+
+## Commits since the last good release (v1.4.0)
+516ad18 12-04 13:02 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+8a2e618 12-04 11:04 Rohan Mehta: feat: related products on the product page, same connection
+
+ app/main.py | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+fbfd588 12-04 10:04 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

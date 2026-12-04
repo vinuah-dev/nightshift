@@ -1,0 +1,116 @@
+# Incident report: F07
+
+**Status:** resolved · **time to resolve:** 207.3s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 11:39:02 UTC | Release 1.4.1 deployed |
+| 11:39:31 UTC | Paged |
+| 11:40:05 UTC | Root cause identified |
+| 11:41:03 UTC | Reproduced with a failing test |
+| 11:42:13 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 3a1d0dc introduced an infinite while True retry loop for soft payment declines (status 402). Cards ending in 0002 trigger this soft decline, causing requests to loop indefinitely while holding a database connection. This exhausts the database connection pool (size=8) and leads to PoolExhausted errors across the application.
+
+- **Culprit commit:** `3a1d0dc` (matches ground truth)
+- **Files:** app/payments.py
+
+## How to reproduce
+
+Send a POST /orders/{id}/pay request with a card ending in 0002, which receives a 402 soft decline and enters an infinite retry loop holding the database connection.
+
+Expected error: `app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_payment_declined_card_does_not_hang(client):
+    body = {"customer_email": "t@example.com", "region": "MH",
+            "items": [{"product_id": 1, "qty": 1}]}
+    r = client.post("/orders", json=body)
+    assert r.status_code == 201
+    order_id = r.json()["id"]
+    
+    # Card ending 0002 should return declined (or fail within max retries), not loop infinitely
+    r_pay = client.post(f"/orders/{order_id}/pay", json={"card": "4000000000000002"})
+    assert r_pay.status_code == 200
+    assert r_pay.json()["status"] == "declined"
+```
+
+## Fix attempt 1: verified
+
+Fixed connection pool exhaustion caused by an infinite retry loop on payment soft declines (402). Restored bounded retries and immediate decline handling for status 402 in app/payments.py.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/payments.py b/app/payments.py
+index d7d0134..cd3a795 100644
+--- a/app/payments.py
++++ b/app/payments.py
+@@ -34,13 +34,11 @@ class PaymentError(RuntimeError):
+ 
+ def charge(order_id, amount, card):
+     """Returns ('paid', charge_id) or ('declined', None). Raises PaymentError if the provider stays down."""
+-    attempt = 0
+-    while True:  # soft declines are transient, keep going until a final answer
+-        attempt += 1
++    for attempt in range(1, config.PAYMENT_MAX_RETRIES + 1):
+         resp = provider.charge(card, amount)
+         if resp.status == 200:
+             return "paid", resp.body["charge_id"]
+-        if resp.status == 402 and resp.body.get("decline_type") == "hard":
++        if resp.status == 402:
+             log.info("payment declined", extra={"order_id": order_id})
+             return "declined", None
+         log.warning("payment provider error, retrying",
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..eb17b0e
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,11 @@
++def test_payment_declined_card_does_not_hang(client):
++    body = {"customer_email": "t@example.com", "region": "MH",
++            "items": [{"product_id": 1, "qty": 1}]}
++    r = client.post("/orders", json=body)
++    assert r.status_code == 201
++    order_id = r.json()["id"]
++    
++    # Card ending 0002 should return declined (or fail within max retries), not loop infinitely
++    r_pay = client.post(f"/orders/{order_id}/pay", json={"card": "4000000000000002"})
++    assert r_pay.status_code == 200
++    assert r_pay.json()["status"] == "declined"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+TIMEOUT: tests did not finish in 45s (likely a hang)
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 76.8 rps, 0.0% errors, p95 44.5ms
+
+## Cost
+
+13 model calls, 87879 prompt + 1146 completion tokens, 13 agent steps.

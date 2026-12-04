@@ -1,0 +1,128 @@
+# Incident report: H06
+
+**Status:** resolved · **time to resolve:** 225.2s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:15:40 UTC | Release 1.4.1 deployed |
+| 06:15:53 UTC | Paged |
+| 06:16:18 UTC | Root cause identified |
+| 06:18:20 UTC | Reproduced with a failing test |
+| 06:18:53 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+The customer_orders endpoint in app/main.py uses an incorrect SQL JOIN condition (i.product_id = o.id) in commit f8d0154, leading to poor query performance and high latency.
+
+- **Culprit commit:** `f8d0154` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+GET /customers/{email}/orders
+
+Expected error: `HighLatency: GET /customers/{email}/orders p95 1721ms due to incorrect JOIN condition (i.product_id = o.id instead of i.order_id = o.id) causing poor query performance / wrong results`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_customer_orders_item_count(client):
+    email = "test_items@example.com"
+    r_create = client.post("/orders", json={
+        "customer_email": email,
+        "region": "MH",
+        "items": [{"product_id": 1, "qty": 1}, {"product_id": 2, "qty": 1}]
+    })
+    assert r_create.status_code == 201
+    r = client.get(f"/customers/{email}/orders")
+    assert r.status_code == 200
+    orders = r.json()
+    assert len(orders) == 1
+    if "item_count" in orders[0]:
+        assert orders[0]["item_count"] == 2
+```
+
+## Fix attempt 1: verified
+
+Fixed customer orders query in app/main.py by changing the incorrect JOIN condition (i.product_id = o.id) to the correct one (i.order_id = o.id), resolving both the high latency performance regression and incorrect item counts.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 635c31d..7c0ef2e 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -133,7 +133,7 @@ def customer_orders(email: str):
+     with db.connection() as c:
+         rows = c.execute(
+             "SELECT o.id, o.total, o.status, o.created_at, COUNT(i.product_id) AS item_count "
+-            "FROM orders o LEFT JOIN order_items i ON i.product_id = o.id "
++            "FROM orders o LEFT JOIN order_items i ON i.order_id = o.id "
+             "WHERE o.customer_email = ? GROUP BY o.id ORDER BY o.created_at DESC LIMIT 20", (email,)).fetchall()
+     return [dict(r) for r in rows]
+ 
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..a6dc1cb
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,14 @@
++def test_customer_orders_item_count(client):
++    email = "test_items@example.com"
++    r_create = client.post("/orders", json={
++        "customer_email": email,
++        "region": "MH",
++        "items": [{"product_id": 1, "qty": 1}, {"product_id": 2, "qty": 1}]
++    })
++    assert r_create.status_code == 201
++    r = client.get(f"/customers/{email}/orders")
++    assert r.status_code == 200
++    orders = r.json()
++    assert len(orders) == 1
++    if "item_count" in orders[0]:
++        assert orders[0]["item_count"] == 2
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+_______________________ test_customer_orders_item_count _______________________
+tests\test_incident.py:14: in test_customer_orders_item_count
+    assert orders[0]["item_count"] == 2
+E   assert 1 == 2
+------------------------------ Captured log call ------------------------------
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_customer_orders_item_count - assert 1 == 2
+1 failed in 1.02s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 75.4 rps, 0.0% errors, p95 46.3ms
+
+## Cost
+
+21 model calls, 226363 prompt + 1289 completion tokens, 21 agent steps.

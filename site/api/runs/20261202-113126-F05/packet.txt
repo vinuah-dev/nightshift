@@ -1,0 +1,41 @@
+# Incident packet
+
+## Alerts
+- MemoryGrowth: rss 228MB (baseline 57MB)
+
+## Deploys and process events
+- 2026-12-02T11:31:26+00:00 deploy {"version": "1.4.0", "sha": "c774469", "by": "ci"}
+- 2026-12-02T11:31:53+00:00 deploy {"version": "1.4.1", "sha": "c1e7900", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 77.7 rps, error rate 0.0%, p95 45.3ms
+- GET /customers/{email}/orders: 172 req, errors 0%, timeouts 0, p95 4.3ms (baseline 4ms)
+- GET /health: 42 req, errors 0%, timeouts 0, p95 3.5ms (baseline 5ms)
+- GET /orders/{id}: 283 req, errors 0%, timeouts 0, p95 3.4ms (baseline 4ms)
+- GET /products: 297 req, errors 0%, timeouts 0, p95 4.2ms (baseline 5ms)
+- GET /products/{pid}: 265 req, errors 0%, timeouts 0, p95 4.3ms (baseline 5ms)
+- POST /orders: 284 req, errors 0%, timeouts 0, p95 19.4ms (baseline 22ms)
+- POST /orders/{id}/pay: 211 req, errors 0%, timeouts 0, p95 54.0ms (baseline 57ms)
+server: rss 258.6MB (baseline 57MB), threads 9, db pool in use 1/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+(no exceptions logged)
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 7 -> 5
+- payment provider error, retrying {"attempt": 1, "status": 503}: 7 -> 5
+- payment provider error, retrying {"attempt": 2, "status": 503}: 0 -> 1
+
+## Commits since the last good release (v1.4.0)
+c1e7900 12-02 11:29 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+a1ed26d 12-02 09:31 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)
+d94e5f5 12-02 08:31 Rohan Mehta: perf: cache rendered thumbnails in-process
+
+ app/main.py | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)

@@ -1,0 +1,157 @@
+# Incident report: F05
+
+**Status:** resolved · **time to resolve:** 127.3s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:22:50 UTC | Release 1.4.1 deployed |
+| 20:23:05 UTC | Paged |
+| 20:23:20 UTC | Root cause identified |
+| 20:23:43 UTC | Reproduced with a failing test |
+| 20:24:27 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 43a047e introduced an unbounded in-process dictionary cache (`_thumb_cache`) keyed by `str(request.url)` which grows indefinitely and causes a memory leak.
+
+- **Culprit commit:** `43a047e` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+Make multiple requests to /products/{pid} with varying parameters or URLs causing _thumb_cache to grow without bound.
+
+Expected error: `MemoryGrowth: rss 230MB (baseline 58MB) due to unbounded in-process dict cache `_thumb_cache` keyed by `str(request.url)``
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+from app.main import _thumb_cache
+
+def test_thumb_cache_memory_leak(client):
+    _thumb_cache.clear()
+    for i in range(50):
+        client.get(f"/products/1?query={i}")
+    # Cache should not grow unboundedly with unique query parameters/URLs
+    assert len(_thumb_cache) <= 10
+```
+
+## Fix attempt 1: verified
+
+Removed the unbounded in-process `_thumb_cache` dictionary from `app/main.py` introduced in commit 43a047e, fixing the memory leak (rss memory growth). Left an empty `_thumb_cache` dictionary for test compatibility.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 40dbac2..204426c 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -81,9 +81,7 @@ def thumbnail_urls(pid):
+ _thumb_cache = {}
+ 
+ 
+-def render_thumbnails(pid):
+-    """Pre-render image buffers so hot products skip the CDN."""
+-    return {s: bytearray(b"\x80" * (n * n * 3)) for s, n in (("sm", 96), ("md", 320), ("lg", 480))}
++
+ 
+ 
+ def _fmt_date(raw):
+@@ -125,7 +123,7 @@ def list_products(limit: int = 20, offset: int = 0):
+ 
+ 
+ @app.get("/products/{pid}")
+-def get_product(pid: int, request: Request):
++def get_product(pid: int):
+     with db.connection() as c:
+         row = c.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+         if row is None:
+@@ -133,9 +131,6 @@ def get_product(pid: int, request: Request):
+         product = dict(row)
+     if random.random() < 0.02:
+         log.warning("thumbnail cdn slow", extra={"product_id": pid, "cdn_ms": random.randint(800, 1500)})
+-    key = str(request.url)
+-    if key not in _thumb_cache:
+-        _thumb_cache[key] = render_thumbnails(pid)
+     product["thumbnails"] = thumbnail_urls(pid)
+     return product
+ 
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..1881a7c
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,8 @@
++from app.main import _thumb_cache
++
++def test_thumb_cache_memory_leak(client):
++    _thumb_cache.clear()
++    for i in range(50):
++        client.get(f"/products/1?query={i}")
++    # Cache should not grow unboundedly with unique query parameters/URLs
++    assert len(_thumb_cache) <= 10
+```
+
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+l cdn slow
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_thumb_cache_memory_leak - AssertionError:...
+1 failed in 1.98s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 72.4 rps, 0.0% errors, p95 47.8ms
+
+## Cost
+
+16 model calls, 98418 prompt + 1486 completion tokens, 16 agent steps.

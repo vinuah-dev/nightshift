@@ -1,0 +1,121 @@
+# Incident report: H01
+
+**Status:** resolved · **time to resolve:** 110.8s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 05:59:37 UTC | Release 1.4.1 deployed |
+| 05:59:50 UTC | Paged |
+| 06:00:10 UTC | Root cause identified |
+| 06:00:27 UTC | Reproduced with a failing test |
+| 06:00:56 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Accessing request.headers['x-client-version'] directly raises KeyError when the header is absent.
+
+- **Culprit commit:** `ba6d342` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+POST /orders with a valid order body and no x-client-version header
+
+Expected error: `KeyError: 'x-client-version'`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_order_without_client_version_header(client):
+    body = {"customer_email": "t@example.com", "region": "MH",
+            "items": [{"product_id": 1, "qty": 1}]}
+    r = client.post("/orders", json=body)
+    assert r.status_code == 201
+```
+
+## Fix attempt 1: verified
+
+Fixed KeyError on POST /orders when x-client-version header is missing by using request.headers.get("x-client-version", "unknown") instead of direct dict lookup.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 690a1be..c89d859 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -139,7 +139,7 @@ def customer_orders(email: str):
+ 
+ @app.post("/orders", status_code=201)
+ def create_order(body: OrderIn, request: Request):
+-    client_version = request.headers["x-client-version"]
++    client_version = request.headers.get("x-client-version", "unknown")
+     with db.connection() as c:
+         lines = []
+         for item in body.items:
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..076975e
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,5 @@
++def test_order_without_client_version_header(client):
++    body = {"customer_email": "t@example.com", "region": "MH",
++            "items": [{"product_id": 1, "qty": 1}]}
++    r = client.post("/orders", json=body)
++    assert r.status_code == 201
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`KeyError`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+\concurrency.py:34: in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\to_thread.py:65: in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:2706: in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:1100: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\fastapi\telemetry\_api.py:244: in _run_sync_endpoint
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+app\main.py:142: in create_order
+    client_version = request.headers["x-client-version"]
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\starlette\datastructures.py:564: in __getitem__
+    raise KeyError(key)
+E   KeyError: 'x-client-version'
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_order_without_client_version_header - Key...
+1 failed in 1.30s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 76.3 rps, 0.0% errors, p95 42.5ms
+
+## Cost
+
+10 model calls, 45522 prompt + 465 completion tokens, 10 agent steps.

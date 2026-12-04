@@ -1,0 +1,116 @@
+# Incident report: F07
+
+**Status:** resolved · **time to resolve:** 197.6s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 21:00:26 UTC | Release 1.4.1 deployed |
+| 21:00:56 UTC | Paged |
+| 21:01:11 UTC | Root cause identified |
+| 21:02:12 UTC | Reproduced with a failing test |
+| 21:03:28 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 7d07ee7 changed charge() to loop infinitely (while True) on status 402 unless decline_type is hard, causing infinite retries on declined cards and exhausting the DB connection pool.
+
+- **Culprit commit:** `7d07ee7` (matches ground truth)
+- **Files:** app/payments.py
+
+## How to reproduce
+
+POST /orders with a card ending in 0002 (or any card resulting in a 402 without hard decline_type)
+
+Expected error: `app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_payment_declined_card_does_not_hang(client):
+    body = {"customer_email": "t@example.com", "region": "MH",
+            "items": [{"product_id": 1, "qty": 2}]}
+    order_res = client.post("/orders", json=body)
+    assert order_res.status_code == 201
+    oid = order_res.json()["id"]
+    
+    # Card ending 0002 returns 402. Without fix, this loops infinitely (while True).
+    r = client.post(f"/orders/{oid}/pay", json={"card": "4000000000000002"})
+    assert r.status_code == 200
+    assert r.json()["status"] == "declined"
+```
+
+## Fix attempt 1: verified
+
+Reverted culprit commit 7d07ee7 which introduced an infinite retry loop on status 402 payments (soft declines), causing connection pool exhaustion and high latency. Restored bounded retries and immediate decline on 402 responses.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/payments.py b/app/payments.py
+index d7d0134..cd3a795 100644
+--- a/app/payments.py
++++ b/app/payments.py
+@@ -34,13 +34,11 @@ class PaymentError(RuntimeError):
+ 
+ def charge(order_id, amount, card):
+     """Returns ('paid', charge_id) or ('declined', None). Raises PaymentError if the provider stays down."""
+-    attempt = 0
+-    while True:  # soft declines are transient, keep going until a final answer
+-        attempt += 1
++    for attempt in range(1, config.PAYMENT_MAX_RETRIES + 1):
+         resp = provider.charge(card, amount)
+         if resp.status == 200:
+             return "paid", resp.body["charge_id"]
+-        if resp.status == 402 and resp.body.get("decline_type") == "hard":
++        if resp.status == 402:
+             log.info("payment declined", extra={"order_id": order_id})
+             return "declined", None
+         log.warning("payment provider error, retrying",
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..7cd784f
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,11 @@
++def test_payment_declined_card_does_not_hang(client):
++    body = {"customer_email": "t@example.com", "region": "MH",
++            "items": [{"product_id": 1, "qty": 2}]}
++    order_res = client.post("/orders", json=body)
++    assert order_res.status_code == 201
++    oid = order_res.json()["id"]
++    
++    # Card ending 0002 returns 402. Without fix, this loops infinitely (while True).
++    r = client.post(f"/orders/{oid}/pay", json={"card": "4000000000000002"})
++    assert r.status_code == 200
++    assert r.json()["status"] == "declined"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+TIMEOUT: tests did not finish in 45s (likely a hang)
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 73.0 rps, 0.0% errors, p95 50.0ms
+
+## Cost
+
+11 model calls, 60034 prompt + 616 completion tokens, 11 agent steps.

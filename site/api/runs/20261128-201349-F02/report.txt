@@ -1,0 +1,124 @@
+# Incident report: F02
+
+**Status:** resolved · **time to resolve:** 123.6s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:14:22 UTC | Release 1.4.1 deployed |
+| 20:14:36 UTC | Paged |
+| 20:15:06 UTC | Root cause identified |
+| 20:15:22 UTC | Reproduced with a failing test |
+| 20:15:54 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 120b618 dropped the idx_orders_customer index (orders(customer_email, created_at)), causing GET /customers/{email}/orders to perform a full table scan and temporary B-tree sort.
+
+- **Culprit commit:** `120b618` (matches ground truth)
+- **Files:** app/migrations.py
+
+## How to reproduce
+
+GET /customers/{email}/orders
+
+Expected error: `High latency / full table scan on GET /customers/{email}/orders (p95 371ms vs 15ms baseline)`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import sqlite3
+import os
+
+def test_customer_orders_uses_index(client):
+    db_path = os.environ["DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute(
+        "EXPLAIN QUERY PLAN SELECT id, total, status, created_at FROM orders WHERE customer_email = ? ORDER BY created_at DESC LIMIT 20;",
+        ("old@example.com",)
+    )
+    plan = " ".join(row[3] for row in cursor.fetchall())
+    conn.close()
+    assert "USING INDEX" in plan, f"Query plan did not use an index: {plan}"
+```
+
+## Fix attempt 1: verified
+
+Restored the dropped idx_orders_customer index via a new migration (0005_restore_orders_customer_index) to resolve high latency on GET /customers/{email}/orders caused by full table scans.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/migrations.py b/app/migrations.py
+index 6f8e37f..7a31213 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -26,4 +26,7 @@ MIGRATIONS = [
+         -- dropping it makes order inserts cheaper.
+         DROP INDEX IF EXISTS idx_orders_customer;
+     """),
++    ("0005_restore_orders_customer_index", """
++        CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
++    """),
+ ]
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..043669c
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,14 @@
++import sqlite3
++import os
++
++def test_customer_orders_uses_index(client):
++    db_path = os.environ["DB_PATH"]
++    conn = sqlite3.connect(db_path)
++    cursor = conn.cursor()
++    cursor.execute(
++        "EXPLAIN QUERY PLAN SELECT id, total, status, created_at FROM orders WHERE customer_email = ? ORDER BY created_at DESC LIMIT 20;",
++        ("old@example.com",)
++    )
++    plan = " ".join(row[3] for row in cursor.fetchall())
++    conn.close()
++    assert "USING INDEX" in plan, f"Query plan did not use an index: {plan}"
+```
+
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+_______________________ test_customer_orders_uses_index _______________________
+tests\test_incident.py:14: in test_customer_orders_uses_index
+    assert "USING INDEX" in plan, f"Query plan did not use an index: {plan}"
+E   AssertionError: Query plan did not use an index: SCAN orders USE TEMP B-TREE FOR ORDER BY
+E   assert 'USING INDEX' in 'SCAN orders USE TEMP B-TREE FOR ORDER BY'
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_customer_orders_uses_index - AssertionErr...
+1 failed in 1.32s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 71.3 rps, 0.0% errors, p95 51.7ms
+
+## Cost
+
+13 model calls, 58955 prompt + 830 completion tokens, 13 agent steps.

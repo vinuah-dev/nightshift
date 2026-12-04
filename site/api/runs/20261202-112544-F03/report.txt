@@ -1,0 +1,136 @@
+# Incident report: F03
+
+**Status:** resolved · **time to resolve:** 117.9s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 11:26:13 UTC | Release 1.4.1 deployed |
+| 11:26:33 UTC | Paged |
+| 11:27:06 UTC | Root cause identified |
+| 11:27:26 UTC | Reproduced with a failing test |
+| 11:27:46 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 408f8f2 renamed the environment variable lookup from DB_PATH to SHOPLITE_DB_PATH, causing production (which sets DB_PATH) to ignore it and fall back to the default relative path data/shop.db which cannot be opened or located properly.
+
+- **Culprit commit:** `408f8f2` (matches ground truth)
+- **Files:** app/config.py
+
+## How to reproduce
+
+Start application with DB_PATH environment variable set instead of SHOPLITE_DB_PATH
+
+Expected error: `sqlite3.OperationalError: unable to open database file`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import os
+import tempfile
+from fastapi.testclient import TestClient
+
+def test_db_path_env_var(monkeypatch):
+    tmp = tempfile.mkstemp(suffix=".db")[1]
+    # Set DB_PATH instead of SHOPLITE_DB_PATH to verify backward compatibility / production setup
+    monkeypatch.delenv("SHOPLITE_DB_PATH", raising=False)
+    monkeypatch.setenv("DB_PATH", tmp)
+    monkeypatch.setenv("SHOPLITE_RAISE_ERRORS", "1")
+    
+    from app import config, db
+    # Reload config or check config.DB_PATH
+    # Since config.DB_PATH is evaluated at import time, let's test config.py behavior or app startup with DB_PATH set.
+    import importlib
+    from app import config
+    importlib.reload(config)
+    
+    assert config.DB_PATH == tmp
+```
+
+## Fix attempt 1: verified
+
+Restored support for the legacy DB_PATH environment variable alongside SHOPLITE_DB_PATH in app/config.py to ensure correct database path resolution in production environments.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/config.py b/app/config.py
+index 1700698..26c58b0 100644
+--- a/app/config.py
++++ b/app/config.py
+@@ -1,7 +1,7 @@
+ """Runtime configuration, read from environment variables."""
+ import os
+ 
+-DB_PATH = os.environ.get("SHOPLITE_DB_PATH", "data/shop.db")
++DB_PATH = os.environ.get("SHOPLITE_DB_PATH") or os.environ.get("DB_PATH", "data/shop.db")
+ LOG_PATH = os.environ.get("LOG_PATH", "logs/app.log")
+ FLAGS_PATH = os.environ.get("FLAGS_PATH", "config/flags.json")
+ POOL_SIZE = int(os.environ.get("POOL_SIZE", "8"))
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..872e2ac
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,19 @@
++import os
++import tempfile
++from fastapi.testclient import TestClient
++
++def test_db_path_env_var(monkeypatch):
++    tmp = tempfile.mkstemp(suffix=".db")[1]
++    # Set DB_PATH instead of SHOPLITE_DB_PATH to verify backward compatibility / production setup
++    monkeypatch.delenv("SHOPLITE_DB_PATH", raising=False)
++    monkeypatch.setenv("DB_PATH", tmp)
++    monkeypatch.setenv("SHOPLITE_RAISE_ERRORS", "1")
++    
++    from app import config, db
++    # Reload config or check config.DB_PATH
++    # Since config.DB_PATH is evaluated at import time, let's test config.py behavior or app startup with DB_PATH set.
++    import importlib
++    from app import config
++    importlib.reload(config)
++    
++    assert config.DB_PATH == tmp
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+____________________________ test_db_path_env_var _____________________________
+tests\test_incident.py:19: in test_db_path_env_var
+    assert config.DB_PATH == tmp
+E   AssertionError: assert 'data/shop.db' == 'C:\\Users\\v...mphjahy1fm.db'
+E     
+E     - ~\AppData\Local\Temp\tmphjahy1fm.db
+E     + data/shop.db
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_db_path_env_var - AssertionError: assert ...
+1 failed in 0.76s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 78.5 rps, 0.0% errors, p95 44.8ms
+
+## Cost
+
+13 model calls, 63867 prompt + 729 completion tokens, 13 agent steps.

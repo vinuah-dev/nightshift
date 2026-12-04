@@ -1,0 +1,44 @@
+# Incident packet
+
+## Alerts
+- HighLatency: GET /health p95 60ms (baseline 4ms)
+
+## Deploys and process events
+- 2026-11-29T06:04:22+00:00 deploy {"version": "1.4.0", "sha": "f57d931", "by": "ci"}
+- 2026-11-29T06:04:49+00:00 deploy {"version": "1.4.1", "sha": "8f546b8", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 71.0 rps, error rate 0.0%, p95 52.1ms
+- GET /customers/{email}/orders: 151 req, errors 0%, timeouts 0, p95 46.6ms (baseline 6ms)
+- GET /health: 37 req, errors 0%, timeouts 0, p95 51.2ms (baseline 4ms)
+- GET /orders/{id}: 252 req, errors 0%, timeouts 0, p95 40.2ms (baseline 4ms)
+- GET /products: 300 req, errors 0%, timeouts 0, p95 46.9ms (baseline 5ms)
+- GET /products/{pid}: 236 req, errors 0%, timeouts 0, p95 44.7ms (baseline 5ms)
+- POST /orders: 253 req, errors 0%, timeouts 0, p95 42.2ms (baseline 20ms)
+- POST /orders/{id}/pay: 192 req, errors 0%, timeouts 0, p95 76.6ms (baseline 62ms)
+server: rss 58.3MB (baseline 58MB), threads 11, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+(no exceptions logged)
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 3 -> 6
+- payment provider error, retrying {"attempt": 1, "status": 503}: 8 -> 2
+
+## Commits since the last good release (v1.4.0)
+8f546b8 11-29 06:02 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+5854dd6 11-29 04:04 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+3390cde 11-29 03:04 Asha Iyer: perf: single DB connection to avoid SQLite lock contention
+
+ app/config.py | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+ec3a282 11-29 02:04 Priya Nair: docs: document local setup
+
+ README.md | 2 ++
+ 1 file changed, 2 insertions(+)

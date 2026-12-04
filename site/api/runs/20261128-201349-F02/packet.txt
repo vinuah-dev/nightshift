@@ -1,0 +1,40 @@
+# Incident packet
+
+## Alerts
+- HighLatency: GET /customers/{email}/orders p95 371ms (baseline 15ms)
+
+## Deploys and process events
+- 2026-11-28T20:13:50+00:00 deploy {"version": "1.4.0", "sha": "7c59954", "by": "ci"}
+- 2026-11-28T20:14:17+00:00 deploy {"version": "1.4.1", "sha": "8a0641d", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 49.2 rps, error rate 0.5%, p95 272.7ms
+- GET /customers/{email}/orders: 108 req, errors 0%, timeouts 0, p95 374.9ms (baseline 15ms)
+- GET /health: 26 req, errors 0%, timeouts 0, p95 8.0ms (baseline 13ms)
+- GET /orders/{id}: 181 req, errors 0%, timeouts 0, p95 12.1ms (baseline 11ms)
+- GET /products: 175 req, errors 1%, timeouts 0, p95 15.9ms (baseline 12ms)
+- GET /products/{pid}: 175 req, errors 1%, timeouts 0, p95 12.7ms (baseline 11ms)
+- POST /orders: 183 req, errors 1%, timeouts 0, p95 33.7ms (baseline 29ms)
+- POST /orders/{id}/pay: 136 req, errors 0%, timeouts 0, p95 66.8ms (baseline 62ms)
+server: rss 59.8MB (baseline 58MB), threads 11, db pool in use 2/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+(no exceptions logged)
+
+## Warnings: before deploy -> after deploy
+- payment provider error, retrying {"attempt": 1, "status": 503}: 3 -> 4
+- thumbnail cdn slow: 7 -> 3
+
+## Commits since the last good release (v1.4.0)
+8a0641d 11-28 20:12 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+120b618 11-28 18:14 Asha Iyer: db: drop unused index to speed up order inserts
+
+ app/migrations.py | 5 +++++
+ 1 file changed, 5 insertions(+)
+db4070c 11-28 17:14 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)

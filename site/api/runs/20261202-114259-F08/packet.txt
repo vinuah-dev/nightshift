@@ -1,0 +1,53 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: POST /orders failing 17%
+
+## Deploys and process events
+- 2026-12-02T11:43:00+00:00 deploy {"version": "1.4.0", "sha": "452460c", "by": "ci"}
+- 2026-12-02T11:43:26+00:00 deploy {"version": "1.4.1", "sha": "2f214ed", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 73.2 rps, error rate 3.4%, p95 42.0ms
+- GET /customers/{email}/orders: 167 req, errors 0%, timeouts 0, p95 6.4ms (baseline 6ms)
+- GET /health: 52 req, errors 0%, timeouts 0, p95 4.1ms (baseline 4ms)
+- GET /orders/{id}: 232 req, errors 0%, timeouts 0, p95 4.1ms (baseline 4ms)
+- GET /products: 331 req, errors 0%, timeouts 0, p95 5.6ms (baseline 6ms)
+- GET /products/{pid}: 237 req, errors 0%, timeouts 0, p95 4.8ms (baseline 4ms)
+- POST /orders: 282 req, errors 18%, timeouts 0, p95 25.9ms (baseline 28ms)
+- POST /orders/{id}/pay: 163 req, errors 0%, timeouts 0, p95 56.5ms (baseline 60ms)
+server: rss 58.5MB (baseline 58MB), threads 9, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] KeyError @ app/pricing.py:16 in tax_v2 x67 (e.g. /orders): KeyError: 'GA'
+
+Most common traceback (trimmed):
+```
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261202-114259-F08\repo\app\pricing.py", line 28, in price_order
+    tax = tax_v2(taxable, region)
+          ^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261202-114259-F08\repo\app\pricing.py", line 16, in tax_v2
+    return round(amount * REGION_RATES[region], 2)
+                          ~~~~~~~~~~~~^^^^^^^^
+KeyError: 'GA'
+```
+
+## Warnings: before deploy -> after deploy
+- payment provider error, retrying {"attempt": 1, "status": 503}: 7 -> 5
+- thumbnail cdn slow: 5 -> 3
+- payment provider error, retrying {"attempt": 2, "status": 503}: 1 -> 0
+
+## Commits since the last good release (v1.4.0)
+2f214ed 12-02 11:41 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+62f33f3 12-02 09:43 Asha Iyer: chore: roll out new tax engine to 60% of customers
+
+ config/flags.json | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+9ce8a32 12-02 08:43 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)

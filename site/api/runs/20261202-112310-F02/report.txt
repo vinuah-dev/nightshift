@@ -1,0 +1,119 @@
+# Incident report: F02
+
+**Status:** resolved · **time to resolve:** 110.4s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 11:23:40 UTC | Release 1.4.1 deployed |
+| 11:23:53 UTC | Paged |
+| 11:24:13 UTC | Root cause identified |
+| 11:24:30 UTC | Reproduced with a failing test |
+| 11:24:58 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit b09a6b8 dropped idx_orders_customer on orders(customer_email, created_at), which is needed by the GET /customers/{email}/orders endpoint filtering by customer_email and sorting by created_at.
+
+- **Culprit commit:** `b09a6b8` (matches ground truth)
+- **Files:** app/migrations.py
+
+## How to reproduce
+
+GET /customers/test@example.com/orders
+
+Expected error: `High latency on GET /customers/{email}/orders due to dropped index idx_orders_customer`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import sqlite3
+import os
+
+def test_customer_orders_index_exists(client):
+    db_path = os.environ["DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_orders_customer'")
+    row = cur.fetchone()
+    conn.close()
+    assert row is not None, "Index idx_orders_customer must exist for efficient customer orders lookup"
+```
+
+## Fix attempt 1: verified
+
+Restored the dropped index idx_orders_customer on orders(customer_email, created_at) via a new migration (0005_restore_customer_orders_index) to resolve the high latency on GET /customers/{email}/orders.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/migrations.py b/app/migrations.py
+index 6f8e37f..7d87ee7 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -26,4 +26,7 @@ MIGRATIONS = [
+         -- dropping it makes order inserts cheaper.
+         DROP INDEX IF EXISTS idx_orders_customer;
+     """),
++    ("0005_restore_customer_orders_index", """
++        CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
++    """),
+ ]
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..8c4e844
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,11 @@
++import sqlite3
++import os
++
++def test_customer_orders_index_exists(client):
++    db_path = os.environ["DB_PATH"]
++    conn = sqlite3.connect(db_path)
++    cur = conn.cursor()
++    cur.execute("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_orders_customer'")
++    row = cur.fetchone()
++    conn.close()
++    assert row is not None, "Index idx_orders_customer must exist for efficient customer orders lookup"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________________ test_customer_orders_index_exists ______________________
+tests\test_incident.py:11: in test_customer_orders_index_exists
+    assert row is not None, "Index idx_orders_customer must exist for efficient customer orders lookup"
+E   AssertionError: Index idx_orders_customer must exist for efficient customer orders lookup
+E   assert None is not None
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_customer_orders_index_exists - AssertionE...
+1 failed in 0.91s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 77.2 rps, 0.0% errors, p95 41.8ms
+
+## Cost
+
+12 model calls, 51449 prompt + 725 completion tokens, 12 agent steps.

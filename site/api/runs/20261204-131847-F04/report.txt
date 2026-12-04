@@ -1,0 +1,185 @@
+# Incident report: F04
+
+**Status:** resolved · **time to resolve:** 711.6s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 13:19:56 UTC | Release 1.4.1 deployed |
+| 13:20:17 UTC | Paged |
+| 13:21:54 UTC | Root cause identified |
+| 13:23:08 UTC | Reproduced with a failing test |
+| 13:25:39 UTC | Fix attempt 1 deployed (1.4.2): live check failed |
+| 13:31:20 UTC | Fix attempt 2 deployed (1.4.3): verified |
+
+## Root cause
+
+Commit c782393 changed get_product to manually acquire a connection from the pool without a try/finally block. When a product is not found (404), the HTTPException is raised before db.pool().release(c), leaking the connection and exhausting the pool.
+
+- **Culprit commit:** `c782393` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+GET /products/999 (product not found raises HTTPException without releasing the acquired database connection, exhausting the connection pool after 8 requests)
+
+Expected error: `app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_product_404_pool_exhaustion(client):
+    for _ in range(9):
+        r = client.get("/products/999")
+        assert r.status_code == 404
+```
+
+## Fix attempt 1: live check failed
+
+Fixed connection leak in GET /products/{pid} when product is not found (404). Replaced manual pool acquire/release with the safe db.connection() context manager which guarantees connection release in a try/finally block even when exceptions like HTTPException are raised.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 2adb56f..dde7bb9 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -117,15 +117,14 @@ def list_products(limit: int = 20, offset: int = 0):
+ 
+ @app.get("/products/{pid}")
+ def get_product(pid: int):
+-    c = db.pool().acquire()
+-    row = c.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+-    if row is None:
+-        raise HTTPException(404, "product not found")
+-    product = dict(row)
+-    product["related"] = [dict(r) for r in c.execute(
+-        "SELECT id, name, price FROM products WHERE category = ? AND id != ? LIMIT 4",
+-        (product["category"], pid))]
+-    db.pool().release(c)
++    with db.connection() as c:
++        row = c.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
++        if row is None:
++            raise HTTPException(404, "product not found")
++        product = dict(row)
++        product["related"] = [dict(r) for r in c.execute(
++            "SELECT id, name, price FROM products WHERE category = ? AND id != ? LIMIT 4",
++            (product["category"], pid))]
+     if random.random() < 0.02:
+         log.warning("thumbnail cdn slow", extra={"product_id": pid, "cdn_ms": random.randint(800, 1500)})
+     product["thumbnails"] = thumbnail_urls(pid)
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..cd86322
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,4 @@
++def test_product_404_pool_exhaustion(client):
++    for _ in range(9):
++        r = client.get("/products/999")
++        assert r.status_code == 404
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`PoolExhausted`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+rker_thread(
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:2706: in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:1100: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\fastapi\telemetry\_api.py:244: in _run_sync_endpoint
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+app\main.py:120: in get_product
+    c = db.pool().acquire()
+        ^^^^^^^^^^^^^^^^^^^
+app\db.py:31: in acquire
+    raise PoolExhausted(
+E   app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+------------------------------ Captured log call ------------------------------
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_product_404_pool_exhaustion - app.db.Pool...
+1 failed in 21.78s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: HighLatency
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 58.9 rps, 0.0% errors, p95 82.0ms
+
+## Fix attempt 2: verified
+
+Added a new database migration (0004_product_category_index) to create an index on products(category), resolving the table scan causing high latency on product page requests fetching related products.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 9df886c..428b770 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.2
++1.4.3
+diff --git a/app/migrations.py b/app/migrations.py
+index cb02c5e..132b8f1 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -21,4 +21,7 @@ MIGRATIONS = [
+         CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
+         CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
+     """),
++    ("0004_product_category_index", """
++        CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
++    """),
+ ]
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+TIMEOUT: tests did not finish in 45s (likely a hang)
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 56.0 rps, 0.0% errors, p95 87.6ms
+
+## Cost
+
+26 model calls, 268506 prompt + 1488 completion tokens, 26 agent steps.

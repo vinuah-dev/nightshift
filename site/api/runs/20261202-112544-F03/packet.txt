@@ -1,0 +1,72 @@
+# Incident packet
+
+## Alerts
+- ServiceDown: metrics endpoint unreachable
+- HighLatency: GET /products/{pid} p95 2058ms (baseline 3ms)
+
+## Deploys and process events
+- 2026-12-02T11:25:45+00:00 deploy {"version": "1.4.0", "sha": "138aa8c", "by": "ci"}
+- 2026-12-02T11:26:11+00:00 deploy {"version": "1.4.1", "sha": "6a863f5", "by": "ci"}
+- 2026-12-02T11:26:14+00:00 crash {"exit_code": 3}
+- 2026-12-02T11:26:18+00:00 crash {"exit_code": 3}
+- 2026-12-02T11:26:24+00:00 crash {"exit_code": 3}
+- 2026-12-02T11:26:34+00:00 crash {"exit_code": 3}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 2.1 rps, error rate 100.0%, p95 2047.4ms
+- GET /customers/{email}/orders: 8 req, errors 100%, timeouts 0, p95 2064.2ms (baseline 4ms)
+- GET /health: 2 req, errors 100%, timeouts 0, p95 2030.6ms (baseline 3ms)
+- GET /products: 10 req, errors 100%, timeouts 0, p95 2047.4ms (baseline 4ms)
+- GET /products/{pid}: 9 req, errors 100%, timeouts 0, p95 2048.7ms (baseline 3ms)
+- POST /orders: 13 req, errors 100%, timeouts 0, p95 2045.5ms (baseline 16ms)
+server /metrics unreachable: ConnectTimeout
+
+## Errors since the last deploy (exception @ deepest app frame)
+(no exceptions logged)
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 9 -> 1
+- payment provider error, retrying {"attempt": 1, "status": 503}: 8 -> 0
+
+## service.log (tail)
+```
+    conn = sqlite3.connect(path, check_same_thread=False, timeout=5)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: unable to open database file
+
+ERROR:    Application startup failed. Exiting.
+--- process exited with code 3, restarting in 8s
+--- 2026-12-02T11:26:32+00:00 starting shoplite
+ERROR:    Traceback (most recent call last):
+  File "~\AppData\Local\Programs\Python\Python311\Lib\site-packages\starlette\routing.py", line 656, in lifespan
+    async with self.lifespan_context(app) as maybe_state:
+  File "~\AppData\Local\Programs\Python\Python311\Lib\contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261202-112544-F03\repo\app\main.py", line 24, in lifespan
+    db.init()
+  File "<repo>\runs\20261202-112544-F03\repo\app\db.py", line 47, in init
+    _pool = Pool(config.DB_PATH, config.POOL_SIZE, config.POOL_TIMEOUT)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261202-112544-F03\repo\app\db.py", line 22, in __init__
+    conn = sqlite3.connect(path, check_same_thread=False, timeout=5)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: unable to open database file
+
+ERROR:    Application startup failed. Exiting.
+--- process exited with code 3, restarting in 16s
+```
+
+## Commits since the last good release (v1.4.0)
+6a863f5 12-02 11:24 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+c1f5328 12-02 09:26 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+408f8f2 12-02 08:26 Priya Nair: refactor: namespace database env var
+
+ app/config.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

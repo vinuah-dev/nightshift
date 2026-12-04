@@ -1,0 +1,153 @@
+# Incident report: F07
+
+**Status:** resolved · **time to resolve:** 211.0s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 06:38:03 UTC | Release 1.4.1 deployed |
+| 06:38:33 UTC | Paged |
+| 06:39:01 UTC | Root cause identified |
+| 06:40:10 UTC | Reproduced with a failing test |
+| 06:41:19 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 8a4978b introduced an infinite while loop in charge() for non-hard 402 declines (soft declines), causing requests to hang and exhaust the database connection pool.
+
+- **Culprit commit:** `8a4978b` (matches ground truth)
+- **Files:** app/payments.py
+
+## How to reproduce
+
+POST /orders/{id}/pay with card ending in 0002 (soft decline without hard decline_type)
+
+Expected error: `app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import threading
+import pytest
+
+def test_card_decline_does_not_hang(client):
+    res = client.post("/orders", json={
+        "customer_email": "test@example.com",
+        "region": "MH",
+        "items": [{"product_id": 1, "qty": 1}]
+    })
+    assert res.status_code == 201
+    order_id = res.json()["id"]
+
+    result = {}
+    def pay():
+        try:
+            result["response"] = client.post(f"/orders/{order_id}/pay", json={"card": "4000000000000002"})
+        except Exception as e:
+            result["exception"] = e
+
+    t = threading.Thread(target=pay)
+    t.start()
+    t.join(timeout=3.0)
+
+    if t.is_alive():
+        pytest.fail("Payment request hung (infinite retry loop on soft decline)")
+
+    assert "exception" not in result, f"Raised exception: {result.get('exception')}"
+    assert result["response"].status_code == 200
+    assert result["response"].json()["status"] == "declined"
+```
+
+## Fix attempt 1: verified
+
+Reverted culprit commit 8a4978b which introduced an infinite retry loop on payment card declines (status 402), causing database connection pool exhaustion and high latency. All tests pass successfully.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/payments.py b/app/payments.py
+index d7d0134..cd3a795 100644
+--- a/app/payments.py
++++ b/app/payments.py
+@@ -34,13 +34,11 @@ class PaymentError(RuntimeError):
+ 
+ def charge(order_id, amount, card):
+     """Returns ('paid', charge_id) or ('declined', None). Raises PaymentError if the provider stays down."""
+-    attempt = 0
+-    while True:  # soft declines are transient, keep going until a final answer
+-        attempt += 1
++    for attempt in range(1, config.PAYMENT_MAX_RETRIES + 1):
+         resp = provider.charge(card, amount)
+         if resp.status == 200:
+             return "paid", resp.body["charge_id"]
+-        if resp.status == 402 and resp.body.get("decline_type") == "hard":
++        if resp.status == 402:
+             log.info("payment declined", extra={"order_id": order_id})
+             return "declined", None
+         log.warning("payment provider error, retrying",
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..8887177
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,29 @@
++import threading
++import pytest
++
++def test_card_decline_does_not_hang(client):
++    res = client.post("/orders", json={
++        "customer_email": "test@example.com",
++        "region": "MH",
++        "items": [{"product_id": 1, "qty": 1}]
++    })
++    assert res.status_code == 201
++    order_id = res.json()["id"]
++
++    result = {}
++    def pay():
++        try:
++            result["response"] = client.post(f"/orders/{order_id}/pay", json={"card": "4000000000000002"})
++        except Exception as e:
++            result["exception"] = e
++
++    t = threading.Thread(target=pay)
++    t.start()
++    t.join(timeout=3.0)
++
++    if t.is_alive():
++        pytest.fail("Payment request hung (infinite retry loop on soft decline)")
++
++    assert "exception" not in result, f"Raised exception: {result.get('exception')}"
++    assert result["response"].status_code == 200
++    assert result["response"].json()["status"] == "declined"
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+TIMEOUT: tests did not finish in 45s (likely a hang)
+F
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 77.4 rps, 0.0% errors, p95 44.8ms
+
+## Cost
+
+13 model calls, 76383 prompt + 1060 completion tokens, 13 agent steps.

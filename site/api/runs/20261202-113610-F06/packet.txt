@@ -1,0 +1,56 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: 16% of requests failing
+
+## Deploys and process events
+- 2026-12-02T11:36:11+00:00 deploy {"version": "1.4.0", "sha": "caafb5d", "by": "ci"}
+- 2026-12-02T11:36:38+00:00 deploy {"version": "1.4.1", "sha": "82356ac", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 52.2 rps, error rate 25.1%, p95 21.4ms
+- GET /customers/{email}/orders: 167 req, errors 0%, timeouts 0, p95 7.1ms (baseline 5ms)
+- GET /health: 53 req, errors 0%, timeouts 0, p95 4.6ms (baseline 4ms)
+- GET /orders/{id}: 4 req, errors 0%, timeouts 0, p95 4.0ms (baseline 4ms)
+- GET /products: 296 req, errors 0%, timeouts 0, p95 6.0ms (baseline 5ms)
+- GET /products/{pid}: 255 req, errors 0%, timeouts 0, p95 5.4ms (baseline 4ms)
+- POST /orders: 266 req, errors 98%, timeouts 0, p95 32.2ms (baseline 26ms)
+- POST /orders/{id}/pay: 3 req, errors 0%, timeouts 0, p95 50.8ms (baseline 55ms)
+server: rss 59.5MB (baseline 58MB), threads 8, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] ValueError @ app/main.py:82 in _fmt_date x269 (e.g. /orders): ValueError: time data '2026-12-02T11:36:39+00:00' does not match format '%Y-%m-%d %H:%M:%S'
+
+Most common traceback (trimmed):
+```
+    return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").strftime("%d %b %Y, %I:%M %p")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py", line 567, in _strptime_datetime
+    tt, fraction, gmtoff_fraction = _strptime(data_string, format)
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py", line 349, in _strptime
+    raise ValueError("time data %r does not match format %r" %
+ValueError: time data '2026-12-02T11:36:39+00:00' does not match format '%Y-%m-%d %H:%M:%S'
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 7 -> 8
+- payment provider error, retrying {"attempt": 1, "status": 503}: 4 -> 0
+
+## Commits since the last good release (v1.4.0)
+82356ac 12-02 11:34 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+b34c128 12-02 09:36 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+ca5704c 12-02 08:36 Priya Nair: feat: show order times in 12-hour format
+
+ app/main.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+5a2d086 12-02 07:36 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)

@@ -1,0 +1,56 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: 11% of requests failing
+
+## Deploys and process events
+- 2026-11-28T20:40:07+00:00 deploy {"version": "1.4.0", "sha": "db033e0", "by": "ci"}
+- 2026-11-28T20:40:34+00:00 deploy {"version": "1.4.1", "sha": "f4cc7fb", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 62.2 rps, error rate 14.4%, p95 32.0ms
+- GET /customers/{email}/orders: 177 req, errors 0%, timeouts 0, p95 15.1ms (baseline 9ms)
+- GET /health: 50 req, errors 0%, timeouts 0, p95 9.4ms (baseline 5ms)
+- GET /orders/{id}: 93 req, errors 0%, timeouts 0, p95 16.2ms (baseline 7ms)
+- GET /products: 309 req, errors 0%, timeouts 0, p95 18.3ms (baseline 8ms)
+- GET /products/{pid}: 280 req, errors 0%, timeouts 0, p95 14.3ms (baseline 8ms)
+- POST /orders: 272 req, errors 66%, timeouts 0, p95 26.3ms (baseline 20ms)
+- POST /orders/{id}/pay: 64 req, errors 0%, timeouts 0, p95 66.0ms (baseline 60ms)
+server: rss 59.5MB (baseline 58MB), threads 9, db pool in use 1/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] AttributeError @ app/pricing.py:23 in price_order x202 (e.g. /orders): AttributeError: 'NoneType' object has no attribute 'strip'
+
+Most common traceback (trimmed):
+```
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261128-204006-F01\repo\app\main.py", line 150, in create_order
+    subtotal, discount, tax, total = pricing.price_order(
+                                     ^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261128-204006-F01\repo\app\pricing.py", line 23, in price_order
+    code = coupon.strip().upper()
+           ^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'strip'
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 3 -> 6
+- payment provider error, retrying {"attempt": 1, "status": 503}: 2 -> 1
+
+## Commits since the last good release (v1.4.0)
+f4cc7fb 11-28 20:38 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+479e37d 11-28 18:40 Asha Iyer: fix: cap product page size at 100
+
+ app/main.py | 1 +
+ 1 file changed, 1 insertion(+)
+b5b9d03 11-28 17:40 Rohan Mehta: refactor: simplify coupon lookup
+
+ app/pricing.py | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+6d4052d 11-28 16:40 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

@@ -1,0 +1,138 @@
+# Incident report: F06
+
+**Status:** resolved · **time to resolve:** 112.8s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:57:45 UTC | Release 1.4.1 deployed |
+| 20:57:59 UTC | Paged |
+| 20:58:18 UTC | Root cause identified |
+| 20:58:36 UTC | Reproduced with a failing test |
+| 20:59:06 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit a573a1d changed datetime.fromisoformat(raw) to datetime.strptime(raw, '%Y-%m-%d %H:%M:%S') in _fmt_date, which fails when parsing ISO format timestamps (e.g. '2026-11-28T20:57:43+00:00').
+
+- **Culprit commit:** `a573a1d` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+POST /orders (or viewing an order with ISO timestamp created_at)
+
+Expected error: `ValueError: time data '2026-11-28T20:57:43+00:00' does not match format '%Y-%m-%d %H:%M:%S'`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_order_date_formatting(client):
+    r = client.post("/orders", json={
+        "customer_email": "test@example.com",
+        "region": "MH",
+        "items": [{"product_id": 1, "qty": 1}]
+    })
+    assert r.status_code == 201
+    order = r.json()
+    assert "created_display" in order
+    oid = order["id"]
+    r2 = client.get(f"/orders/{oid}")
+    assert r2.status_code == 200
+    assert "created_display" in r2.json()
+```
+
+## Fix attempt 1: verified
+
+Fixed order date formatting by changing datetime.strptime back to datetime.fromisoformat in _fmt_date to correctly handle ISO format timestamps with timezone offsets and 'T' separators.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 6aeb9be..4d26bfd 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -79,7 +79,7 @@ def thumbnail_urls(pid):
+ 
+ 
+ def _fmt_date(raw):
+-    return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").strftime("%d %b %Y, %I:%M %p")
++    return datetime.fromisoformat(raw).strftime("%d %b %Y, %I:%M %p")
+ 
+ 
+ def _order_doc(c, order_id):
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..aa3c895
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,13 @@
++def test_order_date_formatting(client):
++    r = client.post("/orders", json={
++        "customer_email": "test@example.com",
++        "region": "MH",
++        "items": [{"product_id": 1, "qty": 1}]
++    })
++    assert r.status_code == 201
++    order = r.json()
++    assert "created_display" in order
++    oid = order["id"]
++    r2 = client.get(f"/orders/{oid}")
++    assert r2.status_code == 200
++    assert "created_display" in r2.json()
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`ValueError`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+ackends\_asyncio.py:1100: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\fastapi\telemetry\_api.py:244: in _run_sync_endpoint
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+app\main.py:161: in create_order
+    doc = _order_doc(c, order_id)
+          ^^^^^^^^^^^^^^^^^^^^^^^
+app\main.py:90: in _order_doc
+    doc["created_display"] = _fmt_date(doc["created_at"])
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\main.py:82: in _fmt_date
+    return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").strftime("%d %b %Y, %I:%M %p")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py:567: in _strptime_datetime
+    tt, fraction, gmtoff_fraction = _strptime(data_string, format)
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\_strptime.py:349: in _strptime
+    raise ValueError("time data %r does not match format %r" %
+E   ValueError: time data '2026-11-28T20:58:54+00:00' does not match format '%Y-%m-%d %H:%M:%S'
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_order_date_formatting - ValueError: time ...
+1 failed in 1.88s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 71.7 rps, 0.0% errors, p95 49.8ms
+
+## Cost
+
+10 model calls, 44247 prompt + 669 completion tokens, 10 agent steps.

@@ -6,6 +6,13 @@ test**, ships the smallest fix, and then **proves** the fix in live traffic befo
 
 Built for Homingo Hackathon Edition 01 (statement B3, *The AI on-call engineer*).
 
+**▶ Try it in the browser, nothing to install: [nightshift-five-roan.vercel.app](https://nightshift-five-roan.vercel.app)**
+Every incident behind the numbers below, recorded from real runs: the production charts, every step the agent
+took, the proof that the fix works, and the grade against hidden ground truth. Start with the ★ run: its first
+fix passed every test and was still rejected by the live check; the second fix verified.
+
+[![NightShift dashboard](docs/img/dashboard.png)](https://nightshift-five-roan.vercel.app)
+
 ## Results
 
 Incidents injected into a running service under live traffic. The agent ran on a **free** Gemini model
@@ -84,6 +91,8 @@ dropped index stays dropped; the agent wrote a new migration instead.
 | `nightshift/verify.py` | Good→red→green checks, deploy, live regression watch |
 | `nightshift/eval.py` | Runs every scenario and writes the scorecard |
 | `nightshift/dashboard.py`, `static/` | Live incident dashboard and replay of past runs |
+| `site/` | Static export of every finished run (the hosted demo), from `scripts/export_site.py` |
+| `scripts/record_demo.py` | Records the demo video from a live incident, with captions and voice-over |
 | `nightshift/llm.py` | Any OpenAI-compatible model: Gemini, Groq, OpenRouter, Ollama (local), Anthropic |
 
 ## Run it
@@ -115,6 +124,8 @@ python -m nightshift.dashboard              # http://127.0.0.1:8200
 - after the incident closes, the grade against the hidden ground truth
 
 It reads only the files each run writes, so past runs (including every eval run) replay the same way.
+`python scripts/export_site.py` writes the same view of the finished runs as a static site (`site/`), which is
+what the hosted demo is; browse it locally with `python -m http.server -d site 8000`.
 
 Each run lands in `runs/<time>-<scenario>/` with the repo, logs, `incident_report.md` and `result.json`.
 
@@ -127,3 +138,21 @@ Each run lands in `runs/<time>-<scenario>/` with the repo, logs, `incident_repor
   paged, so production is never left worse than it found it, and escalates to a human with the report
   (diagnosis, repro test, why each attempt failed).
 - The scorecard uses ground truth the agent never sees: culprit commit, files in scope.
+
+## Where this goes
+
+The hard part of handing on-call to an AI isn't writing a patch; it's trusting it. NightShift's answer is that
+every fix comes with its own evidence: a test that reproduces the incident, the same test passing on the fix,
+and a live check against production signals. That evidence is what makes it usable by a real team.
+
+- **Plug into the alerting teams already have.** The monitor here is the stand-in for PagerDuty, Opsgenie,
+  Datadog or Sentry: an alert webhook starts an incident, and logs, metrics and deploys come from the same
+  sources an engineer would read.
+- **Pull request mode.** Instead of deploying, open a PR with the repro test, the fix, the live-check plan
+  and the incident report, so a human approves the merge. Autonomy can then be turned up per service, from
+  "draft a PR" to "deploy and verify" for low-risk fixes.
+- **Who pays for it.** Teams too small for a 24/7 SRE rotation, where one engineer is always on call. The
+  value is measurable from their own history: time from page to verified fix, and pages nobody had to wake
+  up for.
+- **What has to be proven next.** Real codebases are bigger and messier than ShopLite. The next step is
+  running the same eval on incidents replayed from real services, with the same hidden-ground-truth grading.

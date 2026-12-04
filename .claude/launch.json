@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    {"name": "dashboard", "runtimeExecutable": "python", "runtimeArgs": ["-m", "nightshift.dashboard"], "port": 8200}
+    {"name": "dashboard", "runtimeExecutable": "python", "runtimeArgs": ["-m", "nightshift.dashboard"], "port": 8200},
+    {"name": "site", "runtimeExecutable": "python", "runtimeArgs": ["-m", "http.server", "-d", "site", "8400"], "port": 8400}
   ]
 }

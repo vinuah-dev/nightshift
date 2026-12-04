@@ -1,0 +1,118 @@
+# Incident report: F02
+
+**Status:** resolved · **time to resolve:** 125.9s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 20:43:09 UTC | Release 1.4.1 deployed |
+| 20:43:24 UTC | Paged |
+| 20:43:47 UTC | Root cause identified |
+| 20:44:02 UTC | Reproduced with a failing test |
+| 20:44:44 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Migration 0004 dropped the idx_orders_customer index which is needed for fast lookups and sorting on customer_email and created_at.
+
+- **Culprit commit:** `6968daa` (matches ground truth)
+- **Files:** app/migrations.py
+
+## How to reproduce
+
+GET /customers/{email}/orders
+
+Expected error: `High latency on GET /customers/{email}/orders due to missing index`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import os
+import sqlite3
+
+def test_customer_orders_index_exists(client):
+    db_path = os.environ["DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='orders'")
+    indexes = [row[0] for row in cur.fetchall()]
+    conn.close()
+    assert "idx_orders_customer" in indexes
+```
+
+## Fix attempt 1: verified
+
+Restored the dropped index idx_orders_customer via a new migration (0005_restore_orders_customer_index) to fix high latency on GET /customers/{email}/orders.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/migrations.py b/app/migrations.py
+index 6f8e37f..7a31213 100644
+--- a/app/migrations.py
++++ b/app/migrations.py
+@@ -26,4 +26,7 @@ MIGRATIONS = [
+         -- dropping it makes order inserts cheaper.
+         DROP INDEX IF EXISTS idx_orders_customer;
+     """),
++    ("0005_restore_orders_customer_index", """
++        CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_email, created_at);
++    """),
+ ]
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..617cb77
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,11 @@
++import os
++import sqlite3
++
++def test_customer_orders_index_exists(client):
++    db_path = os.environ["DB_PATH"]
++    conn = sqlite3.connect(db_path)
++    cur = conn.cursor()
++    cur.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='orders'")
++    indexes = [row[0] for row in cur.fetchall()]
++    conn.close()
++    assert "idx_orders_customer" in indexes
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________________ test_customer_orders_index_exists ______________________
+tests\test_incident.py:11: in test_customer_orders_index_exists
+    assert "idx_orders_customer" in indexes
+E   AssertionError: assert 'idx_orders_customer' in []
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_customer_orders_index_exists - AssertionE...
+1 failed in 1.35s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 74.2 rps, 0.0% errors, p95 46.7ms
+
+## Cost
+
+14 model calls, 64127 prompt + 711 completion tokens, 14 agent steps.

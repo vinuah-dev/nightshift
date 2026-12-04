@@ -1,0 +1,143 @@
+# Incident report: F04
+
+**Status:** resolved · **time to resolve:** 116.4s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 11:29:02 UTC | Release 1.4.1 deployed |
+| 11:29:28 UTC | Paged |
+| 11:29:48 UTC | Root cause identified |
+| 11:30:07 UTC | Reproduced with a failing test |
+| 11:30:40 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+Commit 2998f55 removed the db.connection() context manager from get_product in app/main.py, replacing it with manual pool acquire/release without a try...finally block. When a product is not found (404), HTTPException is raised before db.pool().release(c) is called, leaking connections until the pool is exhausted.
+
+- **Culprit commit:** `2998f55` (matches ground truth)
+- **Files:** app/main.py
+
+## How to reproduce
+
+GET /products/999999 (non-existent product) or making enough requests to /products/{pid} to exhaust the pool due to unreleased connections on 404 or missing try/finally.
+
+Expected error: `app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+def test_pool_exhaustion_on_missing_product(client):
+    for _ in range(10):
+        r = client.get("/products/999999")
+        assert r.status_code == 404
+    r = client.get("/products/1")
+    assert r.status_code == 200
+```
+
+## Fix attempt 1: verified
+
+Fixed connection pool exhaustion (PoolExhausted) in get_product by restoring the db.connection() context manager (try...finally resource management), ensuring database connections are properly released even when a product is not found (404) or an exception occurs.
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/main.py b/app/main.py
+index 2adb56f..dde7bb9 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -117,15 +117,14 @@ def list_products(limit: int = 20, offset: int = 0):
+ 
+ @app.get("/products/{pid}")
+ def get_product(pid: int):
+-    c = db.pool().acquire()
+-    row = c.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+-    if row is None:
+-        raise HTTPException(404, "product not found")
+-    product = dict(row)
+-    product["related"] = [dict(r) for r in c.execute(
+-        "SELECT id, name, price FROM products WHERE category = ? AND id != ? LIMIT 4",
+-        (product["category"], pid))]
+-    db.pool().release(c)
++    with db.connection() as c:
++        row = c.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
++        if row is None:
++            raise HTTPException(404, "product not found")
++        product = dict(row)
++        product["related"] = [dict(r) for r in c.execute(
++            "SELECT id, name, price FROM products WHERE category = ? AND id != ? LIMIT 4",
++            (product["category"], pid))]
+     if random.random() < 0.02:
+         log.warning("thumbnail cdn slow", extra={"product_id": pid, "cdn_ms": random.randint(800, 1500)})
+     product["thumbnails"] = thumbnail_urls(pid)
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..90f2c37
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,6 @@
++def test_pool_exhaustion_on_missing_product(client):
++    for _ in range(10):
++        r = client.get("/products/999999")
++        assert r.status_code == 404
++    r = client.get("/products/1")
++    assert r.status_code == 200
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`PoolExhausted`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+orker_thread(
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:2706: in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:1100: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\fastapi\telemetry\_api.py:244: in _run_sync_endpoint
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+app\main.py:120: in get_product
+    c = db.pool().acquire()
+        ^^^^^^^^^^^^^^^^^^^
+app\db.py:31: in acquire
+    raise PoolExhausted(
+E   app.db.PoolExhausted: connection pool exhausted (size=8, waited 2.0s)
+------------------------------ Captured log call ------------------------------
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+INFO     shoplite.api:main.py:51 request
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_pool_exhaustion_on_missing_product - app....
+1 failed in 3.21s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 76.8 rps, 0.0% errors, p95 45.5ms
+
+## Cost
+
+11 model calls, 55174 prompt + 984 completion tokens, 11 agent steps.

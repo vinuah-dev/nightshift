@@ -1,0 +1,56 @@
+# Incident packet
+
+## Alerts
+- HighErrorRate: 17% of requests failing
+
+## Deploys and process events
+- 2026-11-29T05:59:08+00:00 deploy {"version": "1.4.0", "sha": "de162b3", "by": "ci"}
+- 2026-11-29T05:59:35+00:00 deploy {"version": "1.4.1", "sha": "76960fb", "by": "ci"}
+
+## Traffic now vs baseline (client side, last 20s)
+overall: 53.6 rps, error rate 25.3%, p95 7.1ms
+- GET /customers/{email}/orders: 170 req, errors 0%, timeouts 0, p95 6.0ms (baseline 7ms)
+- GET /health: 57 req, errors 0%, timeouts 0, p95 3.4ms (baseline 5ms)
+- GET /orders/{id}: 3 req, errors 0%, timeouts 0, p95 2.6ms (baseline 4ms)
+- GET /products: 311 req, errors 0%, timeouts 0, p95 5.1ms (baseline 6ms)
+- GET /products/{pid}: 254 req, errors 0%, timeouts 0, p95 5.1ms (baseline 5ms)
+- POST /orders: 274 req, errors 99%, timeouts 0, p95 8.7ms (baseline 17ms)
+- POST /orders/{id}/pay: 3 req, errors 0%, timeouts 0, p95 61.5ms (baseline 62ms)
+server: rss 73.2MB (baseline 58MB), threads 7, db pool in use 0/8
+
+## Errors since the last deploy (exception @ deepest app frame)
+- [NEW] KeyError @ app/main.py:142 in create_order x282 (e.g. /orders): KeyError: 'x-client-version'
+
+Most common traceback (trimmed):
+```
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\runs\20261129-055907-H01\repo\app\main.py", line 142, in create_order
+    client_version = request.headers["x-client-version"]
+                     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "~\AppData\Local\Programs\Python\Python311\Lib\site-packages\starlette\datastructures.py", line 564, in __getitem__
+    raise KeyError(key)
+KeyError: 'x-client-version'
+```
+
+## Warnings: before deploy -> after deploy
+- thumbnail cdn slow: 8 -> 8
+- payment provider error, retrying {"attempt": 1, "status": 503}: 5 -> 0
+
+## Commits since the last good release (v1.4.0)
+76960fb 11-29 05:57 ci-bot: release 1.4.1
+
+ VERSION | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+80655d3 11-29 03:59 Priya Nair: docs: document local setup
+
+ README.md | 2 ++
+ 1 file changed, 2 insertions(+)
+ba6d342 11-29 02:59 Priya Nair: feat: track client version on orders
+
+ app/main.py | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+7a9e52b 11-29 01:59 Rohan Mehta: feat: add NEWYEAR15 coupon
+
+ app/pricing.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

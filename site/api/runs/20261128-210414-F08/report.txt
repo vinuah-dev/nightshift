@@ -1,0 +1,148 @@
+# Incident report: F08
+
+**Status:** resolved · **time to resolve:** 144.5s from page · **agent:** gemini:gemini-flash-lite-latest
+
+## Timeline
+
+| Time | Event |
+|---|---|
+| 21:04:47 UTC | Release 1.4.1 deployed |
+| 21:05:08 UTC | Paged |
+| 21:05:49 UTC | Root cause identified |
+| 21:06:20 UTC | Reproduced with a failing test |
+| 21:06:47 UTC | Fix attempt 1 deployed (1.4.2): verified |
+
+## Root cause
+
+tax_v2 in app/pricing.py performs a direct dictionary lookup REGION_RATES[region] which raises a KeyError for regions not explicitly listed in REGION_RATES (e.g., NE, JK, GA) when the new_tax_engine feature flag is enabled.
+
+- **Culprit commit:** `882acd6` (matches ground truth)
+- **Files:** app/pricing.py
+
+## How to reproduce
+
+POST /orders with body {"customer_email": "t@example.com", "region": "NE", "items": [{"product_id": 1, "qty": 1}]} when new_tax_engine is enabled
+
+Expected error: `KeyError: 'NE' when calling POST /orders with a region not present in REGION_RATES while new_tax_engine is enabled`
+
+Repro test (`tests/test_incident.py`, kept in the repo):
+
+```python
+import hashlib
+
+def test_order_unknown_region(client):
+    email = None
+    for i in range(100):
+        candidate = f"user{i}@example.com"
+        bucket = int(hashlib.md5(candidate.encode()).hexdigest(), 16) % 100
+        if bucket < 60:
+            email = candidate
+            break
+    body = {
+        "customer_email": email,
+        "region": "NE",
+        "items": [{"product_id": 1, "qty": 1}]
+    }
+    r = client.post("/orders", json=body)
+    assert r.status_code == 201
+```
+
+## Fix attempt 1: verified
+
+Fixed KeyError in tax_v2 when processing orders with regions not explicitly listed in REGION_RATES by falling back to GST_RATE using REGION_RATES.get(region, GST_RATE).
+
+```diff
+diff --git a/VERSION b/VERSION
+index 347f583..9df886c 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-1.4.1
++1.4.2
+diff --git a/app/pricing.py b/app/pricing.py
+index 34ff67d..2272122 100644
+--- a/app/pricing.py
++++ b/app/pricing.py
+@@ -13,7 +13,7 @@ REGION_RATES = {
+ 
+ 
+ def tax_v2(amount, region):
+-    return round(amount * REGION_RATES[region], 2)
++    return round(amount * REGION_RATES.get(region, GST_RATE), 2)
+ 
+ 
+ def price_order(lines, coupon, region, customer_email):
+diff --git a/tests/test_incident.py b/tests/test_incident.py
+new file mode 100644
+index 0000000..11c4da2
+--- /dev/null
++++ b/tests/test_incident.py
+@@ -0,0 +1,17 @@
++import hashlib
++
++def test_order_unknown_region(client):
++    email = None
++    for i in range(100):
++        candidate = f"user{i}@example.com"
++        bucket = int(hashlib.md5(candidate.encode()).hexdigest(), 16) % 100
++        if bucket < 60:
++            email = candidate
++            break
++    body = {
++        "customer_email": email,
++        "region": "NE",
++        "items": [{"product_id": 1, "qty": 1}]
++    }
++    r = client.post("/orders", json=body)
++    assert r.status_code == 201
+```
+
+- Repro test on the **last good release**: GREEN (passes, as it should)
+- Repro test on the **old** code: RED (fails, as it should), same error as production (`KeyError`)
+- Repro test on the **fix**: GREEN
+
+<details><summary>Red output (old code)</summary>
+
+```
+rency.py:34: in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\to_thread.py:65: in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:2706: in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\anyio\_backends\_asyncio.py:1100: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+~\AppData\Local\Programs\Python\Python311\Lib\site-packages\fastapi\telemetry\_api.py:244: in _run_sync_endpoint
+    return function(**arguments)
+           ^^^^^^^^^^^^^^^^^^^^^
+app\main.py:150: in create_order
+    subtotal, discount, tax, total = pricing.price_order(
+app\pricing.py:28: in price_order
+    tax = tax_v2(taxable, region)
+          ^^^^^^^^^^^^^^^^^^^^^^^
+app\pricing.py:16: in tax_v2
+    return round(amount * REGION_RATES[region], 2)
+                          ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'NE'
+---------------------------- Captured log teardown ----------------------------
+INFO     shoplite.api:main.py:27 shutdown
+=========================== short test summary info ===========================
+FAILED tests/test_incident.py::test_order_unknown_region - KeyError: 'NE'
+1 failed in 1.32s
+```
+
+</details>
+
+- Live check (45s of real traffic after deploy):
+  - alerts: none
+  - original error still happening: no
+  - new errors (regressions): none
+  - crashes / OOM: 0
+  - traffic: 73.5 rps, 0.0% errors, p95 49.4ms
+
+## Cost
+
+18 model calls, 149340 prompt + 1035 completion tokens, 18 agent steps.
