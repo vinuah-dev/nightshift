@@ -13,7 +13,8 @@ fix passed every test and was still rejected by the live check; the second fix v
 
 [![NightShift dashboard](docs/img/dashboard.png)](https://nightshift-five-roan.vercel.app)
 
-Pitch deck: [PDF](docs/NightShift-pitch.pdf) · [PowerPoint](docs/NightShift-pitch.pptx)
+[Demo video (3 min)](https://nightshift-five-roan.vercel.app/nightshift-demo.mp4) · Pitch deck:
+[PDF](docs/NightShift-pitch.pdf) · [PowerPoint](docs/NightShift-pitch.pptx)
 
 ## Results
 

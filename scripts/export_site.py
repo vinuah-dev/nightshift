@@ -21,6 +21,9 @@ from nightshift import dashboard  # noqa: E402
 SITE = ROOT / "site"
 FEATURED = "20261204-131847-F04"  # first fix rejected by the live check, second verified
 REPO_URL = "https://github.com/vinuah-dev/nightshift"
+# the video is gitignored (docs/video/); without it the export just leaves the link out
+EXTRAS = [("Demo video", ROOT / "docs" / "video" / "nightshift-site-demo.mp4", "nightshift-demo.mp4"),
+          ("Pitch deck", ROOT / "docs" / "NightShift-pitch.pdf", "NightShift-pitch.pdf")]
 
 
 def _path_re(path):
@@ -62,8 +65,13 @@ def main():
                 pass
     write(SITE / "api" / "runs.json", runs)
     write(SITE / "api" / "scenarios.json", dashboard.list_scenarios())
+    links = []
+    for label, src, name in EXTRAS:  # served next to index.html so they have a direct link
+        if src.exists():
+            shutil.copy2(src, SITE / name)
+            links.append([label, name])
     page = dashboard.PAGE.read_text(encoding="utf-8")
-    cfg = json.dumps({"featured": FEATURED, "repo": REPO_URL})
+    cfg = json.dumps({"featured": FEATURED, "repo": REPO_URL, "links": links})
     page = page.replace("<script>", f"<script>window.NS_STATIC = {cfg};</script>\n<script>", 1)
     write(SITE / "index.html", page)
     size = sum(f.stat().st_size for f in SITE.rglob("*") if f.is_file()) / 1e6

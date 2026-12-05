@@ -853,7 +853,9 @@ if (STATIC) {
     handled by NightShift on a free Gemini model: every eval run behind the README numbers is here. Open one to see the
     charts, every agent step, the proof and the grade. ★ is a good first pick: its first fix passed the tests and was
     still rejected in live traffic.<br><br>Live mode needs the service running locally:
-    <code>python -m nightshift.dashboard</code> · <a href="${esc(STATIC.repo)}" target="_blank" rel="noopener">GitHub ↗</a>`;
+    <code>python -m nightshift.dashboard</code> · <a href="${esc(STATIC.repo)}" target="_blank" rel="noopener">GitHub ↗</a>`
+    + ((STATIC.links || []).length ? "<br><br>" + STATIC.links.map(([t, u]) =>
+      `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join(" · ") : "");
   $("#side").prepend(about);
 }
 (async () => {
