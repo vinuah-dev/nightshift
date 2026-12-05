@@ -160,3 +160,7 @@ and a live check against production signals. That evidence is what makes it usab
   up for.
 - **What has to be proven next.** Real codebases are bigger and messier than ShopLite. The next step is
   running the same eval on incidents replayed from real services, with the same hidden-ground-truth grading.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
