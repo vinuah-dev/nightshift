@@ -1,3 +1,7 @@
+> **Day-1 plan, kept for the record.** Some of it changed while building: the eval ended up with 8 main and
+> 6 held-out scenarios rather than 20+, and there is no human baseline. The [README](../README.md) describes
+> what was actually built and measured.
+
 # B3 · The AI on-call engineer: build plan
 
 Homingo Hackathon Edition 01 · Automation track · submissions close **6 Dec 2026**

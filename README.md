@@ -13,6 +13,8 @@ fix passed every test and was still rejected by the live check; the second fix v
 
 [![NightShift dashboard](docs/img/dashboard.png)](https://nightshift-five-roan.vercel.app)
 
+Pitch deck: [PDF](docs/NightShift-pitch.pdf) · [PowerPoint](docs/NightShift-pitch.pptx)
+
 ## Results
 
 Incidents injected into a running service under live traffic. The agent ran on a **free** Gemini model
@@ -50,7 +52,8 @@ is why NightShift now rolls back its own fixes and escalates when it can't verif
 
 **Caveats.** We wrote all the scenarios ourselves, and the service is a realistic but small app. The
 numbers show the method works end to end with proof attached; they are not a benchmark of real-world
-incident coverage.
+incident coverage. Latency faults depend on the machine: on a fast machine F02's slowdown (a dropped index)
+can stay under the monitor's alert threshold, so nothing gets paged.
 
 ## How an incident goes
 
@@ -93,6 +96,7 @@ dropped index stays dropped; the agent wrote a new migration instead.
 | `nightshift/dashboard.py`, `static/` | Live incident dashboard and replay of past runs |
 | `site/` | Static export of every finished run (the hosted demo), from `scripts/export_site.py` |
 | `scripts/record_demo.py` | Records the demo video from a live incident, with captions and voice-over |
+| `docs/` | Pitch deck, demo video plan, and the day-1 build plan |
 | `nightshift/llm.py` | Any OpenAI-compatible model: Gemini, Groq, OpenRouter, Ollama (local), Anthropic |
 
 ## Run it
@@ -106,7 +110,7 @@ python -m nightshift.lab run F04            # just break it and watch the alert
 python -m nightshift.oncall F04             # full incident: page -> fix -> verified
 python -m nightshift.eval                   # main scenarios -> results/
 python -m nightshift.eval --set heldout     # held-out scenarios
-python -m nightshift.oncall F02 --llm scripted   # pipeline test with a replayed plan, no key needed
+python -m nightshift.oncall F01 --llm scripted   # pipeline test with a replayed plan, no key needed
 
 python -m nightshift.dashboard              # http://127.0.0.1:8200
 ```
